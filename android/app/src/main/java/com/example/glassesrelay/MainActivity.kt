@@ -1,0 +1,275 @@
+package com.example.glassesrelay
+
+import android.Manifest.permission.BLUETOOTH
+import android.Manifest.permission.BLUETOOTH_CONNECT
+import android.Manifest.permission.INTERNET
+import android.os.Bundle
+import android.view.WindowManager
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.setContent
+import androidx.activity.result.contract.ActivityResultContracts.RequestMultiplePermissions
+import androidx.activity.viewModels
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawingPadding
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.darkColorScheme
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.meta.wearable.dat.camera.types.StreamState
+import com.meta.wearable.dat.camera.types.VideoQuality
+import com.meta.wearable.dat.core.Wearables
+import com.meta.wearable.dat.core.types.Permission
+import com.meta.wearable.dat.core.types.PermissionStatus
+import kotlin.coroutines.resume
+import kotlinx.coroutines.CancellableContinuation
+import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+
+class MainActivity : ComponentActivity() {
+
+  private val vm: RelayViewModel by viewModels()
+  private var sdkInitialized = false
+
+  // Step 1: Android Bluetooth permissions, then initialize the Meta toolkit.
+  private val androidPermissions =
+      registerForActivityResult(RequestMultiplePermissions()) { result ->
+        if (result.values.all { it }) {
+          if (!sdkInitialized) {
+            Wearables.initialize(this)
+            sdkInitialized = true
+          }
+          vm.onSdkReady()
+        }
+      }
+
+  // Step 2: glasses camera permission, granted through the Meta AI app.
+  private var permissionContinuation: CancellableContinuation<PermissionStatus>? = null
+  private val permissionMutex = Mutex()
+  private val wearablesPermission =
+      registerForActivityResult(Wearables.RequestPermissionContract()) { result ->
+        permissionContinuation?.resume(result.getOrDefault(PermissionStatus.Denied))
+        permissionContinuation = null
+      }
+
+  private suspend fun requestWearablesPermission(permission: Permission): PermissionStatus =
+      permissionMutex.withLock {
+        suspendCancellableCoroutine { cont ->
+          permissionContinuation = cont
+          cont.invokeOnCancellation { permissionContinuation = null }
+          wearablesPermission.launch(permission)
+        }
+      }
+
+  override fun onCreate(savedInstanceState: Bundle?) {
+    super.onCreate(savedInstanceState)
+    window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+    setContent {
+      MaterialTheme(colorScheme = darkColorScheme()) {
+        RelayScreen(
+            vm = vm,
+            onRegister = { vm.register(this) },
+            onUnregister = { vm.unregister(this) },
+            onStart = { vm.start(::requestWearablesPermission) },
+        )
+      }
+    }
+  }
+
+  override fun onStart() {
+    super.onStart()
+    androidPermissions.launch(arrayOf(BLUETOOTH, BLUETOOTH_CONNECT, INTERNET))
+  }
+}
+
+@Composable
+private fun RelayScreen(
+    vm: RelayViewModel,
+    onRegister: () -> Unit,
+    onUnregister: () -> Unit,
+    onStart: () -> Unit,
+) {
+  val ui by vm.ui.collectAsStateWithLifecycle()
+  val preview by vm.preview.collectAsStateWithLifecycle()
+  val live = ui.streamState == StreamState.STREAMING
+
+  Column(
+      Modifier.fillMaxSize()
+          .background(Color(0xFF0B0B0C))
+          .safeDrawingPadding()
+          .verticalScroll(rememberScrollState())
+          .padding(20.dp),
+      verticalArrangement = Arrangement.spacedBy(14.dp),
+  ) {
+    Text("Glasses Relay", fontSize = 24.sp, fontWeight = FontWeight.SemiBold, color = Color.White)
+
+    // Where to point the laptop
+    Column(
+        Modifier.fillMaxWidth()
+            .clip(RoundedCornerShape(12.dp))
+            .background(Color(0xFF18181B))
+            .padding(14.dp),
+    ) {
+      Text("On your laptop, open:", color = Color(0xFF9A9AA0), fontSize = 13.sp)
+      if (ui.urls.isEmpty()) {
+        Text("Connect the phone to Wi-Fi (or turn on its hotspot)", color = Color(0xFFF5A524))
+      } else {
+        ui.urls.forEach {
+          Text(it, color = Color.White, fontSize = 20.sp, fontFamily = FontFamily.Monospace)
+        }
+      }
+      Text(
+          "Laptop must be on the same network. Viewers: ${ui.viewers}",
+          color = Color(0xFF9A9AA0),
+          fontSize = 12.sp,
+      )
+    }
+
+    // Status
+    val status =
+        when {
+          !ui.sdkReady -> "Waiting for Bluetooth permission…"
+          !ui.isRegistered -> "Step 1: tap Connect to link this app in Meta AI"
+          live -> "LIVE · ${ui.resolution} · ${"%.0f".format(ui.liveFps)} fps"
+          ui.isActive -> "Connecting to glasses… (${ui.sessionState} / ${ui.streamState})"
+          else -> "Ready · glasses seen: ${ui.glassesFound}"
+        }
+    Text(status, color = if (live) Color(0xFFE5484D) else Color.White, fontSize = 16.sp)
+
+    ui.error?.let {
+      Row(verticalAlignment = Alignment.CenterVertically) {
+        Text(it, color = Color(0xFFF5A524), fontSize = 13.sp, modifier = Modifier.weight(1f))
+        TextButton(onClick = vm::clearError) { Text("OK") }
+      }
+    }
+
+    // Preview
+    Box(
+        Modifier.fillMaxWidth()
+            .height(300.dp)
+            .clip(RoundedCornerShape(12.dp))
+            .background(Color.Black),
+        contentAlignment = Alignment.Center,
+    ) {
+      val img = preview
+      if (img != null) {
+        Image(img, contentDescription = "Glasses preview", contentScale = ContentScale.Fit)
+      } else {
+        Text("No video", color = Color(0xFF55555A))
+      }
+    }
+
+    // Main controls
+    if (!ui.isRegistered) {
+      Button(onClick = onRegister, enabled = ui.sdkReady, modifier = Modifier.fillMaxWidth()) {
+        Text("Connect to Meta AI")
+      }
+    } else if (!ui.isActive) {
+      Button(
+          onClick = onStart,
+          enabled = !ui.busy,
+          modifier = Modifier.fillMaxWidth().height(52.dp),
+      ) {
+        Text(if (ui.busy) "Starting…" else "Start streaming", fontSize = 16.sp)
+      }
+    } else {
+      Button(
+          onClick = vm::stop,
+          colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFE5484D)),
+          modifier = Modifier.fillMaxWidth().height(52.dp),
+      ) {
+        Text("Stop", fontSize = 16.sp)
+      }
+    }
+
+    // Settings (take effect on next Start)
+    Text("Resolution", color = Color(0xFF9A9AA0), fontSize = 13.sp)
+    Choice(
+        listOf(
+            VideoQuality.LOW to "360×640",
+            VideoQuality.MEDIUM to "504×896",
+            VideoQuality.HIGH to "720×1280",
+        ),
+        ui.quality,
+        enabled = !ui.isActive,
+        onPick = vm::setQuality,
+    )
+    Text("Frame rate", color = Color(0xFF9A9AA0), fontSize = 13.sp)
+    Choice(
+        listOf(7, 15, 24, 30).map { it to "$it fps" },
+        ui.fps,
+        enabled = !ui.isActive,
+        onPick = vm::setFps,
+    )
+    Text("JPEG quality (to laptop)", color = Color(0xFF9A9AA0), fontSize = 13.sp)
+    Choice(
+        listOf(60 to "Low", 80 to "Medium", 92 to "High"),
+        ui.jpegQuality,
+        enabled = true,
+        onPick = vm::setJpegQuality,
+    )
+    Text(
+        "Over Bluetooth the glasses often look sharper at a lower resolution/frame rate. " +
+            "Keep this app open while streaming.",
+        color = Color(0xFF6E6E73),
+        fontSize = 12.sp,
+    )
+
+    if (ui.isRegistered && !ui.isActive) {
+      Spacer(Modifier.height(8.dp))
+      TextButton(onClick = onUnregister) { Text("Disconnect app from Meta AI") }
+    }
+  }
+}
+
+@Composable
+private fun <T> Choice(
+    options: List<Pair<T, String>>,
+    selected: T,
+    enabled: Boolean,
+    onPick: (T) -> Unit,
+) {
+  val pad = PaddingValues(horizontal = 12.dp, vertical = 6.dp)
+  Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+    options.forEach { (value, label) ->
+      if (value == selected) {
+        Button(onClick = {}, enabled = enabled, contentPadding = pad) {
+          Text(label, fontSize = 12.sp)
+        }
+      } else {
+        OutlinedButton(onClick = { onPick(value) }, enabled = enabled, contentPadding = pad) {
+          Text(label, fontSize = 12.sp)
+        }
+      }
+    }
+  }
+}
