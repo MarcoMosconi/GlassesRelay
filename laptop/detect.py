@@ -29,5 +29,7 @@ while True:
     res = model(img, verbose=False)[0]
     for b in res.boxes:
         print(latest["hdr"].get("x-glasses-pts-us"), model.names[int(b.cls)], float(b.conf), b.xyxy[0].tolist())
-    cv2.imshow("detections", res.plot())
+    cv2.namedWindow("object detection", cv2.WINDOW_NORMAL)
+    cv2.resizeWindow("object detection", 600, 800)
+    cv2.imshow("object detection", res.plot())
     if cv2.waitKey(1) == 27: break  # Esc
