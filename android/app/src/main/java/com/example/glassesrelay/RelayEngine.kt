@@ -2,12 +2,12 @@ package com.example.glassesrelay
 
 import android.app.Activity
 import android.app.Application
+import android.content.Context
+import android.content.Intent
 import android.graphics.BitmapFactory
 import android.util.Log
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
-import androidx.lifecycle.AndroidViewModel
-import androidx.lifecycle.viewModelScope
 import com.meta.wearable.dat.camera.Camera
 import com.meta.wearable.dat.camera.Stream
 import com.meta.wearable.dat.camera.addCamera
@@ -24,8 +24,10 @@ import com.meta.wearable.dat.core.types.PermissionStatus
 import com.meta.wearable.dat.core.types.RegistrationState
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicBoolean
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -57,7 +59,14 @@ data class RelayUi(
     get() = sessionState != DeviceSessionState.IDLE && sessionState != DeviceSessionState.STOPPED
 }
 
-class RelayViewModel(app: Application) : AndroidViewModel(app) {
+/**
+ * Everything that talks to the glasses and serves the video. It lives as long as the app's process,
+ * not as long as the screen, so streaming keeps going after you leave the app. While a stream is
+ * running, [RelayService] keeps the process alive in the background.
+ */
+class RelayEngine private constructor(private val app: Application) {
+
+  private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
 
   private val _ui = MutableStateFlow(RelayUi())
   val ui: StateFlow<RelayUi> = _ui.asStateFlow()
@@ -76,6 +85,7 @@ class RelayViewModel(app: Application) : AndroidViewModel(app) {
   private var stream: Stream? = null
   private val jobs = mutableListOf<Job>()
   private var monitoring = false
+  private var sdkInitialized = false
 
   init {
     try {
@@ -84,7 +94,7 @@ class RelayViewModel(app: Application) : AndroidViewModel(app) {
       _ui.update { it.copy(error = "Could not open port $PORT: ${e.message}") }
     }
     // Refresh addresses + live stats once a second.
-    viewModelScope.launch {
+    scope.launch {
       while (true) {
         _ui.update {
           it.copy(
@@ -98,15 +108,23 @@ class RelayViewModel(app: Application) : AndroidViewModel(app) {
     }
   }
 
-  /** Call once the DAT SDK has been initialized. */
-  fun onSdkReady() {
+  /** Call once the Bluetooth permissions are granted. Safe to call again. */
+  fun initSdk(context: Context) {
+    if (!sdkInitialized) {
+      Wearables.initialize(context)
+      sdkInitialized = true
+    }
+    onSdkReady()
+  }
+
+  private fun onSdkReady() {
     if (monitoring) return
     monitoring = true
     _ui.update { it.copy(sdkReady = true) }
-    viewModelScope.launch {
+    scope.launch {
       Wearables.registrationState.collect { s -> _ui.update { it.copy(registration = s) } }
     }
-    viewModelScope.launch {
+    scope.launch {
       Wearables.devices.collect { d -> _ui.update { it.copy(glassesFound = d.size) } }
     }
   }
@@ -126,13 +144,30 @@ class RelayViewModel(app: Application) : AndroidViewModel(app) {
   private fun fail(msg: String) {
     Log.e(TAG, msg)
     _ui.update { it.copy(error = msg, busy = false) }
+    if (session == null) stopService() // failed before anything started
+  }
+
+  // The service only exists to keep the process alive while streaming in the background.
+  private fun startService() {
+    try {
+      app.startForegroundService(Intent(app, RelayService::class.java))
+    } catch (e: Exception) {
+      // Android refuses if the app is already in the background; streaming then only works
+      // while the app is open.
+      Log.w(TAG, "could not start foreground service", e)
+    }
+  }
+
+  private fun stopService() {
+    app.stopService(Intent(app, RelayService::class.java))
   }
 
   /** Camera permission → session → camera → stream. */
   fun start(requestPermission: suspend (Permission) -> PermissionStatus) {
     if (_ui.value.isActive || _ui.value.busy) return
     _ui.update { it.copy(busy = true, error = null) }
-    viewModelScope.launch {
+    startService() // now, while the app is on screen: Android forbids it from the background
+    scope.launch {
       var status: PermissionStatus = PermissionStatus.Denied
       Wearables.checkPermissionStatus(Permission.CAMERA)
           .onSuccess { status = it }
@@ -152,10 +187,10 @@ class RelayViewModel(app: Application) : AndroidViewModel(app) {
     Wearables.createSession(AutoDeviceSelector())
         .onSuccess { s ->
           session = s
-          jobs += viewModelScope.launch {
+          jobs += scope.launch {
             s.errors.collect { e -> fail("Glasses: ${e.description}") }
           }
-          jobs += viewModelScope.launch {
+          jobs += scope.launch {
             s.state.collect { state ->
               _ui.update { it.copy(sessionState = state) }
               if (state == DeviceSessionState.STARTED && camera == null) addCamera(s)
@@ -174,16 +209,16 @@ class RelayViewModel(app: Application) : AndroidViewModel(app) {
           camera = cam
           val st = cam.stream
           stream = st
-          jobs += viewModelScope.launch(Dispatchers.Default) {
+          jobs += scope.launch(Dispatchers.Default) {
             st.videoStream.collect { onFrame(it) }
           }
-          jobs += viewModelScope.launch {
+          jobs += scope.launch {
             st.state.collect { state ->
               server.streaming = state == StreamState.STREAMING
               _ui.update { it.copy(streamState = state, busy = false) }
             }
           }
-          jobs += viewModelScope.launch {
+          jobs += scope.launch {
             st.errorStream.collect { e -> fail("Stream: ${e.description}") }
           }
           st.start().onFailure { e, _ -> fail("Could not start camera: ${e.description}") }
@@ -210,7 +245,8 @@ class RelayViewModel(app: Application) : AndroidViewModel(app) {
         val jpeg = encoder.encode(raw, w, h, q)
         server.publish(jpeg, w, h, pts)
         if (_ui.value.resolution.isEmpty()) _ui.update { it.copy(resolution = "${w}×$h") }
-        if (previewCounter++ % 3 == 0) {
+        // Only decode the on-screen preview when the screen is actually showing it.
+        if (_preview.subscriptionCount.value > 0 && previewCounter++ % 3 == 0) {
           val opts = BitmapFactory.Options().apply { inSampleSize = 2 }
           BitmapFactory.decodeByteArray(jpeg, 0, jpeg.size, opts)?.let {
             _preview.value = it.asImageBitmap()
@@ -239,6 +275,7 @@ class RelayViewModel(app: Application) : AndroidViewModel(app) {
     session = null
     server.streaming = false
     _preview.value = null
+    stopService()
     _ui.update {
       it.copy(
           sessionState = DeviceSessionState.STOPPED,
@@ -249,15 +286,13 @@ class RelayViewModel(app: Application) : AndroidViewModel(app) {
     }
   }
 
-  override fun onCleared() {
-    super.onCleared()
-    session?.stop()
-    server.stop()
-    encodeThread.shutdown()
-  }
-
   companion object {
     const val PORT = 8080
     private const val TAG = "GlassesRelay"
+
+    @Volatile private var instance: RelayEngine? = null
+
+    fun get(app: Application): RelayEngine =
+        instance ?: synchronized(this) { instance ?: RelayEngine(app).also { instance = it } }
   }
 }

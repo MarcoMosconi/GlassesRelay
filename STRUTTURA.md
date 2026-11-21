@@ -30,7 +30,8 @@ GlassesRelay/
             ├── res/values/themes.xml
             └── java/com/example/glassesrelay/
                 ├── MainActivity.kt     interfaccia (Compose) e permessi
-                ├── RelayViewModel.kt   logica: occhiali → frame → server
+                ├── RelayEngine.kt      logica: occhiali → frame → server (vive quanto il processo)
+                ├── RelayService.kt     foreground service: tiene vivo lo stream fuori dall'app
                 ├── JpegEncoder.kt      conversione I420 → JPEG
                 └── MjpegServer.kt      server HTTP fatto a mano
 ```
@@ -72,7 +73,7 @@ Ci sono due programmi indipendenti: l'**app Android**, che fa tutto il lavoro, e
   - `MAIN/LAUNCHER`: l'icona nel launcher
   - un deep link con schema `glassesrelay://`. Serve all'**app Meta AI** per riportarti nell'app dopo la registrazione o la concessione dei permessi.
 - `singleTop` evita che il deep link apra una seconda copia dell'Activity. `portrait` blocca l'orientamento.
-- Non ci sono service. È per questo che lo stream muore quando chiudi l'app.
+- Un **service** `RelayService` di tipo `connectedDevice`, non esportato: tiene vivo il processo mentre lo stream gira in background. Richiede i permessi `FOREGROUND_SERVICE`, `FOREGROUND_SERVICE_CONNECTED_DEVICE`, `WAKE_LOCK` e `POST_NOTIFICATIONS` (quest'ultimo serve solo a mostrare la notifica).
 
 **[themes.xml](android/app/src/main/res/values/themes.xml)**: tema Material senza action bar e con sfondo nero. Evita un flash bianco all'avvio, poi il resto lo disegna Compose.
 
@@ -90,7 +91,7 @@ Gestisce i permessi in due livelli:
    - quando arriva il risultato, la callback la riprende con `resume(...)`
    - un `Mutex` impedisce due richieste contemporanee
 
-   In questo modo il ViewModel può semplicemente scrivere `status = requestPermission(Permission.CAMERA)`.
+   In questo modo `RelayEngine` può semplicemente scrivere `status = requestPermission(Permission.CAMERA)`.
 
 In `onCreate`:
 - `FLAG_KEEP_SCREEN_ON` tiene acceso lo schermo mentre l'app è in primo piano
@@ -110,9 +111,11 @@ La composable **`RelayScreen`**, dall'alto in basso:
 - statistiche: fps reali, spettatori, risoluzione
 - *Disconnect app from Meta AI*, per annullare la registrazione
 
-Lo stato arriva dal ViewModel tramite `collectAsStateWithLifecycle()`. L'Activity non contiene logica, solo presentazione.
+Lo stato arriva da `RelayEngine` (preso con `RelayEngine.get(application)`) tramite `collectAsStateWithLifecycle()`. L'Activity non contiene logica, solo presentazione.
 
-### [RelayViewModel.kt](android/app/src/main/java/com/example/glassesrelay/RelayViewModel.kt): il cuore dell'app
+### [RelayEngine.kt](android/app/src/main/java/com/example/glassesrelay/RelayEngine.kt): il cuore dell'app
+
+È un singleton (`RelayEngine.get(app)`) con un proprio `CoroutineScope`: non dipende dall'Activity, quindi chiudere la schermata non ferma lo stream. Avvia `RelayService` quando premi Start (va fatto con l'app in primo piano, Android lo vieta dal background) e lo ferma in `teardown()` o se l'avvio fallisce.
 
 **`RelayUi`** è una data class immutabile con tutto lo stato mostrato a schermo: registrazione, numero di occhiali, stato di sessione e stream, impostazioni, URL, fps, spettatori, errore. Ha due proprietà derivate, `isRegistered` e `isActive`. Viene esposta come `StateFlow` e si aggiorna con `_ui.update { it.copy(...) }`.
 
@@ -152,11 +155,18 @@ Gli altri campi:
 - sul thread di encoding:
   - comprime in JPEG
   - `server.publish(...)` con il timestamp degli occhiali (`presentationTimeUs`)
-  - aggiorna l'anteprima a schermo solo 1 frame su 3, a metà risoluzione (`inSampleSize=2`), per risparmiare CPU
+  - aggiorna l'anteprima a schermo solo 1 frame su 3, a metà risoluzione (`inSampleSize=2`), e solo se la schermata è visibile (`subscriptionCount > 0`), per risparmiare CPU
 
 **`stop()`** ferma la camera e la sessione. Lo stato `STOPPED` che ne segue fa partire `teardown()`, che cancella i job, azzera i riferimenti e resetta l'interfaccia.
 
-**`onCleared()`** viene chiamato quando l'Activity viene distrutta per davvero: chiude sessione, server e thread.
+Server e thread non vengono mai chiusi esplicitamente: muoiono con il processo.
+
+### [RelayService.kt](android/app/src/main/java/com/example/glassesrelay/RelayService.kt): stream in background
+
+Non fa lavoro: esiste perché Android non uccida il processo quando esci dall'app.
+- `startForeground(..., FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE)` con una notifica che mostra l'URL, si apre l'app toccandola e ha un pulsante **Stop**
+- prende un **wake lock** parziale (la CPU non dorme a schermo spento) e un **Wi-Fi lock**
+- `START_NOT_STICKY`: se il sistema lo uccide comunque non riparte, perché la sessione con gli occhiali è persa
 
 ### [JpegEncoder.kt](android/app/src/main/java/com/example/glassesrelay/JpegEncoder.kt): da I420 a JPEG
 
@@ -210,7 +220,7 @@ Gli occhiali, tramite l'SDK, consegnano frame in formato **I420**: prima il pian
 
 1. Il sensore degli occhiali cattura un frame, che viaggia via BT/Wi-Fi verso l'SDK Meta sul telefono.
 2. `stream.videoStream` lo emette come `VideoFrame` in I420.
-3. `RelayViewModel.onFrame` copia il buffer, oppure lo scarta se l'encoder è occupato.
+3. `RelayEngine.onFrame` copia il buffer, oppure lo scarta se l'encoder è occupato.
 4. Sul thread di encoding, `JpegEncoder.encode` passa da I420 a NV21 e da NV21 a JPEG.
 5. `MjpegServer.publish` aggiorna `latest` e fa `notifyAll()`.
 6. Ogni client su `/stream` riceve il JPEG come parte del multipart.
@@ -223,5 +233,5 @@ Il flusso di controllo è questo: i permessi Android portano a `Wearables.initia
 - **Il laptop non richiede installazioni**: MJPEG funziona in qualunque browser, in OpenCV e in ffmpeg.
 - **Nessuna libreria di terze parti** oltre a Meta e AndroidX. Server HTTP e parser MJPEG sono scritti a mano.
 - **Si preferisce la latenza alla completezza**: i frame vengono scartati sia in encoding sia verso i client lenti.
-- **Il limite principale** è che tutto vive nel ViewModel legato all'Activity: senza un foreground service, chiudendo l'app lo stream si ferma.
+- **Lo stream continua fuori dall'app** grazie a `RelayService`. Alcuni produttori (Xiaomi, Huawei, Samsung…) uccidono comunque le app in background: in quel caso serve impostare l'uso batteria su *Senza restrizioni*.
 - **Mancano** test, audio e IMU. Nell'SDK audio e IMU sono ancora sperimentali, come dice il README.

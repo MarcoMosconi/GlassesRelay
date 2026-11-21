@@ -35,7 +35,11 @@ You don't install anything on the laptop to watch: just open the address in any 
 The viewer page has **Rotate**, **Snapshot** (saves a JPEG) and **Fullscreen** buttons, plus live
 resolution, fps and frame count. Several browsers can watch at the same time.
 
-Keep the app open on the phone while streaming. The screen stays on by itself.
+Once streaming, you can leave the app or turn the screen off: a notification shows the stream is
+running and has a **Stop** button. On Android 13+, allow notifications when asked, or the stream
+runs without a visible notification. Some phone brands (Xiaomi, Huawei, Samsung…) still kill
+background apps aggressively; if the stream stops after a few minutes, set Glasses Relay's battery
+usage to *Unrestricted* in Android settings.
 
 ## Recording on the laptop (optional)
 

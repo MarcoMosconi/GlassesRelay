@@ -3,12 +3,12 @@ package com.example.glassesrelay
 import android.Manifest.permission.BLUETOOTH
 import android.Manifest.permission.BLUETOOTH_CONNECT
 import android.Manifest.permission.INTERNET
+import android.Manifest.permission.POST_NOTIFICATIONS
 import android.os.Bundle
 import android.view.WindowManager
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts.RequestMultiplePermissions
-import androidx.activity.viewModels
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
@@ -57,18 +57,15 @@ import kotlinx.coroutines.sync.withLock
 
 class MainActivity : ComponentActivity() {
 
-  private val vm: RelayViewModel by viewModels()
-  private var sdkInitialized = false
+  // Lives for the whole process, so streaming survives this screen being closed.
+  private val vm by lazy { RelayEngine.get(application) }
 
   // Step 1: Android Bluetooth permissions, then initialize the Meta toolkit.
+  // Notifications are optional: without them streaming still works, the notification is just hidden.
   private val androidPermissions =
       registerForActivityResult(RequestMultiplePermissions()) { result ->
-        if (result.values.all { it }) {
-          if (!sdkInitialized) {
-            Wearables.initialize(this)
-            sdkInitialized = true
-          }
-          vm.onSdkReady()
+        if (result.filterKeys { it != POST_NOTIFICATIONS }.values.all { it }) {
+          vm.initSdk(this)
         }
       }
 
@@ -107,13 +104,13 @@ class MainActivity : ComponentActivity() {
 
   override fun onStart() {
     super.onStart()
-    androidPermissions.launch(arrayOf(BLUETOOTH, BLUETOOTH_CONNECT, INTERNET))
+    androidPermissions.launch(arrayOf(BLUETOOTH, BLUETOOTH_CONNECT, INTERNET, POST_NOTIFICATIONS))
   }
 }
 
 @Composable
 private fun RelayScreen(
-    vm: RelayViewModel,
+    vm: RelayEngine,
     onRegister: () -> Unit,
     onUnregister: () -> Unit,
     onStart: () -> Unit,
@@ -239,7 +236,7 @@ private fun RelayScreen(
     )
     Text(
         "Over Bluetooth the glasses often look sharper at a lower resolution/frame rate. " +
-            "Keep this app open while streaming.",
+            "Streaming continues if you leave the app; stop it here or from the notification.",
         color = Color(0xFF6E6E73),
         fontSize = 12.sp,
     )
