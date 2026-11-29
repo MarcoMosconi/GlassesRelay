@@ -7,3 +7,4 @@ transformers>=4.53
 opencv-python
 numpy
 pyyaml
+faster-whisper   # speech-to-text for coach.py
