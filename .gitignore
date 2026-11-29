@@ -9,3 +9,12 @@ build
 .cxx
 local.properties
 .venv
+__pycache__/
+DAVIS-2017-trainval-480p.zip
+DAVIS-2017-trainval-480p/
+laptop
+memory/
+last_view/
+playback_log.csv
+qa_log.csv
+.vscode/
