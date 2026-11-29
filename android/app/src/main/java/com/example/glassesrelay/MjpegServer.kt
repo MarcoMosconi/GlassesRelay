@@ -11,6 +11,7 @@ import java.net.Socket
 import java.net.SocketException
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.AtomicReference
 
 /**
  * A tiny HTTP server on the phone. Any browser on the same network can open
@@ -35,6 +36,7 @@ class MjpegServer(val port: Int = 8080) {
 
   private val lock = java.lang.Object()
   @Volatile private var latest: Frame? = null
+  private val latestTranscript = AtomicReference("")
   @Volatile var streaming: Boolean = false
   private var seq = 0L
   private val clients = AtomicInteger(0)
@@ -61,6 +63,10 @@ class MjpegServer(val port: Int = 8080) {
       lock.notifyAll()
     }
   }
+
+  fun publishTranscript(text: String) { latestTranscript.set(text) }
+
+  private fun takeTranscript(): String = latestTranscript.getAndSet("")
 
   fun start() {
     if (serverSocket != null) return
@@ -106,6 +112,7 @@ class MjpegServer(val port: Int = 8080) {
             if (f == null) send(out, 503, "text/plain", "No frame yet".toByteArray())
             else send(out, 200, "image/jpeg", f.jpeg)
           }
+          "/transcript" -> send(out, 200, "text/plain; charset=utf-8", takeTranscript().toByteArray(Charsets.UTF_8))
           "/status" -> send(out, 200, "application/json", statusJson().toByteArray())
           else -> send(out, 404, "text/plain", "Not found".toByteArray())
         }

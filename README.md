@@ -54,6 +54,37 @@ glasses' own timestamp (`glasses_pts_us`), the phone's clock and the laptop's cl
 and ffmpeg installed, it also builds an `.mp4`. You can also record straight to video with
 ffmpeg: `ffmpeg -i http://192.168.1.42:8080/stream -c:v libx264 out.mp4`
 
+## Voice guidance prototype
+
+The laptop guide keeps a short rolling buffer from `/stream`, uses laptop push-to-talk with local
+Whisper transcription, asks a local Qwen2.5-VL model for one brief grounded reply, and speaks it
+through the laptop's selected audio output. If the glasses are paired to the laptop as an audio
+output, select them in the laptop sound settings. Audio capture stops before speech playback so the
+assistant does not transcribe itself. The first version has a fixed checklist for verifying this
+glasses stream setup; the model cannot mark the checklist complete. It only reports success after
+the laptop has received an MJPEG frame and the relay `/status` says streaming.
+
+```bash
+cd laptop
+python3 -m pip install -r ../requirements.txt
+python3 guide.py http://192.168.1.42:8080
+```
+
+For glasses-microphone input, first tap **Listen on glasses** in the Android app, then run
+`python3 guide.py http://192.168.1.42:8080 --glasses-mic`. Speak, then press Enter on the laptop to
+submit the latest glasses transcription. The phone exposes it through the local `/transcript`
+endpoint, which the laptop consumes once.
+
+First run downloads Whisper and Qwen model weights from Hugging Face. `QWEN_MODEL` and
+`WHISPER_MODEL` can select different local model names. `--no-tts` prints replies without speaking.
+The Qwen2.5-VL 3B default is intended as a local starter model; performance depends on laptop memory
+and hardware. Linux audio playback may need a system TTS engine such as eSpeak for `pyttsx3`.
+
+While video is live, tap **Tap to talk on glasses** in the Android app to start Meta's experimental
+on-glasses speech recognition. Tap **Stop talking** when you finish. The app displays the final
+transcription and shares it with the laptop guide. The first use requires microphone permission
+through Meta AI. Laptop push-to-talk with local Whisper remains available as a fallback.
+
 ## Other endpoints
 
 | URL | What it returns |
@@ -68,8 +99,8 @@ ffmpeg: `ffmpeg -i http://192.168.1.42:8080/stream -c:v libx264 out.mp4`
 - Resolution: 360×640, 504×896 (default) or 720×1280 (the maximum the toolkit allows). Frame rate:
   7, 15, 24 or 30 fps. Both apply the next time you tap Start.
   Meta notes that over Bluetooth a lower resolution or frame rate often looks *better* per frame.
-- Video only: Meta's toolkit exposes microphone audio and motion sensors (IMU) only as
-  experimental features, so they aren't included here.
+- Meta's glasses speech recognition and microphone audio are experimental and intended for
+  development/beta channels. The optional Android speech control requires the microphone permission.
 - The glasses can stop the stream if they get too hot, the battery is low, or the hinges close.
   The app then shows the reason.
 

@@ -1,0 +1,12 @@
+{
+ "using a computer mouse": {
+  "reading a book": 1
+ },
+ "reading a book": {
+  "drinking coffee from a cup": 1,
+  "using a computer mouse": 1
+ },
+ "drinking coffee from a cup": {
+  "reading a book": 1
+ }
+}

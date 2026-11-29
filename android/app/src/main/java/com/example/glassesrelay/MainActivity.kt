@@ -97,6 +97,7 @@ class MainActivity : ComponentActivity() {
             onRegister = { vm.register(this) },
             onUnregister = { vm.unregister(this) },
             onStart = { vm.start(::requestWearablesPermission) },
+            onRequestPermission = ::requestWearablesPermission,
         )
       }
     }
@@ -114,6 +115,7 @@ private fun RelayScreen(
     onRegister: () -> Unit,
     onUnregister: () -> Unit,
     onStart: () -> Unit,
+    onRequestPermission: suspend (Permission) -> PermissionStatus,
 ) {
   val ui by vm.ui.collectAsStateWithLifecycle()
   val preview by vm.preview.collectAsStateWithLifecycle()
@@ -161,7 +163,6 @@ private fun RelayScreen(
           else -> "Ready · glasses seen: ${ui.glassesFound}"
         }
     Text(status, color = if (live) Color(0xFFE5484D) else Color.White, fontSize = 16.sp)
-
     ui.error?.let {
       Row(verticalAlignment = Alignment.CenterVertically) {
         Text(it, color = Color(0xFFF5A524), fontSize = 13.sp, modifier = Modifier.weight(1f))
@@ -186,6 +187,23 @@ private fun RelayScreen(
     }
 
     // Main controls
+    if (live) {
+      OutlinedButton(
+          onClick = {
+            if (ui.listening) vm.stopListening() else vm.startListening(onRequestPermission)
+          },
+          modifier = Modifier.fillMaxWidth(),
+      ) {
+        Text(if (ui.listening) "Stop talking" else "Tap to talk on glasses")
+      }
+      Text(
+          if (ui.transcript.isBlank()) "Glasses microphone: ${if (ui.listening) "listening… tap Stop talking when done" else "off"}"
+          else "Heard: ${ui.transcript}",
+          color = Color(0xFF9A9AA0),
+          fontSize = 13.sp,
+      )
+    }
+
     if (!ui.isRegistered) {
       Button(onClick = onRegister, enabled = ui.sdkReady, modifier = Modifier.fillMaxWidth()) {
         Text("Connect to Meta AI")

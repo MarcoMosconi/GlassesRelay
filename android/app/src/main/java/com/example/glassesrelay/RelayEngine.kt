@@ -22,6 +22,8 @@ import com.meta.wearable.dat.core.session.DeviceSessionState
 import com.meta.wearable.dat.core.types.Permission
 import com.meta.wearable.dat.core.types.PermissionStatus
 import com.meta.wearable.dat.core.types.RegistrationState
+import com.meta.wearable.dat.speech.Speech
+import com.meta.wearable.dat.speech.addSpeech
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlinx.coroutines.CoroutineScope
@@ -50,6 +52,8 @@ data class RelayUi(
     val viewers: Int = 0,
     val resolution: String = "",
     val error: String? = null,
+    val listening: Boolean = false,
+    val transcript: String = "",
 ) {
   val isRegistered: Boolean
     get() =
@@ -83,6 +87,7 @@ class RelayEngine private constructor(private val app: Application) {
   private var session: DeviceSession? = null
   private var camera: Camera? = null
   private var stream: Stream? = null
+  private var speech: Speech? = null
   private val jobs = mutableListOf<Job>()
   private var monitoring = false
   private var sdkInitialized = false
@@ -122,7 +127,9 @@ class RelayEngine private constructor(private val app: Application) {
     monitoring = true
     _ui.update { it.copy(sdkReady = true) }
     scope.launch {
-      Wearables.registrationState.collect { s -> _ui.update { it.copy(registration = s) } }
+      Wearables.registrationState.collect { s ->
+        _ui.update { it.copy(registration = s) }
+      }
     }
     scope.launch {
       Wearables.devices.collect { d -> _ui.update { it.copy(glassesFound = d.size) } }
@@ -140,6 +147,51 @@ class RelayEngine private constructor(private val app: Application) {
   fun setJpegQuality(q: Int) = _ui.update { it.copy(jpegQuality = q) }
 
   fun clearError() = _ui.update { it.copy(error = null) }
+
+  /** Start the experimental on-glasses speech recognizer after an explicit user action. */
+  fun startListening(requestPermission: suspend (Permission) -> PermissionStatus) {
+    if (session == null || !_ui.value.isActive) return
+    scope.launch {
+      var status = PermissionStatus.Denied
+      Wearables.checkPermissionStatus(Permission.MICROPHONE)
+          .onSuccess { status = it }
+          .onFailure { e, _ -> fail("Microphone permission check failed: ${e.description}") }
+      if (status != PermissionStatus.Granted) status = requestPermission(Permission.MICROPHONE)
+      if (status != PermissionStatus.Granted) {
+        fail("Glasses microphone access was not granted.")
+        return@launch
+      }
+      speech?.let { existing ->
+        existing.start().onSuccess {
+          _ui.update { it.copy(listening = true, error = null) }
+        }.onFailure { e, _ -> fail("Could not restart glasses speech: ${e.description}") }
+        return@launch
+      }
+      val s = session ?: return@launch
+      s.addSpeech()
+          .onSuccess { capability ->
+            speech = capability
+            jobs += scope.launch {
+              capability.transcriptions.collect { result ->
+                if (result != null && result.isFinal) {
+                  server.publishTranscript(result.text)
+                  _ui.update { it.copy(transcript = result.text) }
+                }
+              }
+            }
+            capability.start().onSuccess {
+              _ui.update { it.copy(listening = true, error = null) }
+            }.onFailure { e, _ -> fail("Could not start glasses speech: ${e.description}") }
+          }
+          .onFailure { e, _ -> fail("Could not attach glasses microphone: ${e.description}") }
+    }
+  }
+
+  fun stopListening() {
+    val current = speech ?: return
+    current.stop()
+    _ui.update { it.copy(listening = false) }
+  }
 
   private fun fail(msg: String) {
     Log.e(TAG, msg)
@@ -268,6 +320,8 @@ class RelayEngine private constructor(private val app: Application) {
   }
 
   private fun teardown() {
+    speech?.stop()
+    speech = null
     jobs.forEach { it.cancel() }
     jobs.clear()
     camera = null
@@ -282,6 +336,7 @@ class RelayEngine private constructor(private val app: Application) {
           streamState = StreamState.STOPPED,
           busy = false,
           resolution = "",
+          listening = false,
       )
     }
   }
