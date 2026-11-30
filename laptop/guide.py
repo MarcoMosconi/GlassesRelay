@@ -633,6 +633,12 @@ class MemoryStore:
                     moment["caption"] = caption
             self._rewrite()
 
+    def clear_captions(self):
+        with self.lock:
+            for moment in self.moments:
+                moment["caption"] = None
+            self._rewrite()
+
     def uncaptioned(self) -> list[dict]:
         with self.lock:
             return [m for m in self.moments if not m.get("caption")]
@@ -926,6 +932,7 @@ class Guide:
         self.history: list[tuple[str, str]] = []
         self.video_ok = True
         self.max_reply_tokens = 80  # replies are 1-3 spoken sentences; fewer tokens = faster
+        self.detailed_captions = True
         self.processor = None
         self.model = None
         self.lock = threading.Lock()  # one generation at a time (answers and captions share Qwen)
@@ -1183,15 +1190,28 @@ class Guide:
 
     # ---- captions and checks ----------------------------------------------------------------
     def caption(self, frame: np.ndarray) -> str:
-        prompt = ("This is a first-person view from smart glasses. In one line, list the main "
-                  "movable objects you can see and where each one is, naming the furniture or "
-                  "surface (e.g. 'black headphones on the bed next to the pillow; blue mug on the "
-                  "desk by the laptop'). Mention the kind of room if clear. No other text.")
+        if self.detailed_captions:
+            # Detailed: every object incl. small ones, so a later search for e.g. "keys" or
+            # "earbuds" can find this moment. Sharper image so small objects survive.
+            prompt = ("This is a first-person view from smart glasses. List EVERY object you can "
+                      "see, including small ones (keys, phone, earbuds, headphones, glasses, wallet, "
+                      "cables, cups, bottles, remote, pens, bags, clothes). For each give its colour "
+                      "and exactly where it is, relative to furniture or other objects (e.g. 'black "
+                      "over-ear headphones on the bed, next to the white pillow; silver keys on the "
+                      "desk, left of the laptop'). Separate objects with semicolons. Start with the "
+                      "kind of room or place if clear. No other text.")
+            max_side, max_tokens = 896, 150
+        else:
+            prompt = ("This is a first-person view from smart glasses. In one line, list the main "
+                      "movable objects you can see and where each one is, naming the furniture or "
+                      "surface (e.g. 'black headphones on the bed next to the pillow; blue mug on the "
+                      "desk by the laptop'). Mention the kind of room if clear. No other text.")
+            max_side, max_tokens = 448, 40
         h, w = frame.shape[:2]
-        scale = min(1.0, 448 / max(h, w))  # captions don't need full resolution
+        scale = min(1.0, max_side / max(h, w))
         small = cv2.resize(frame, (int(w * scale), int(h * scale))) if scale < 1 else frame
         text = self._generate([{"type": "image"}, {"type": "text", "text": prompt}],
-                              images=[to_pil(small)], max_new_tokens=40, background=True)
+                              images=[to_pil(small)], max_new_tokens=max_tokens, background=True)
         return " ".join(text.split())
 
     def is_visible(self, frame: np.ndarray, obj: str) -> bool:
@@ -1220,6 +1240,7 @@ def start_terminal_commands(memory: MemoryStore | None, recorder: MemoryRecorder
 
     m <object> [place]   mark that you just put something down (for compare_memory.py)
     status               show memory status
+    recaption            write all captions again (e.g. after switching to detailed captions)
     clear memory         delete all saved moments
     """
     markers_path = os.path.join(memory.folder if memory is not None else os.getcwd(), "markers.csv")
@@ -1242,6 +1263,12 @@ def start_terminal_commands(memory: MemoryStore | None, recorder: MemoryRecorder
                     t = time.time()
                     fh.write(f"{t:.3f},{datetime.fromtimestamp(t):%Y-%m-%d %H:%M:%S},{obj},{place.replace(',', ' ')}\n")
                 print(f"(marked: {obj} {place} at {datetime.now():%H:%M:%S})", flush=True)
+            elif low == "recaption":
+                if memory is None:
+                    print("(memory is off)")
+                else:
+                    memory.clear_captions()
+                    print(f"(all {len(memory)} moments will be captioned again in quiet moments)", flush=True)
             elif low == "status":
                 print(f"({recorder.status() if recorder is not None else 'memory is off'})", flush=True)
             elif low == "clear memory":
@@ -1299,6 +1326,8 @@ def main():
     j.add_argument("--novelty-cooldown", type=float, default=10.0,
                    help="min seconds between 'new view' moments")
     j.add_argument("--no-captions", action="store_true", help="don't caption saved moments")
+    j.add_argument("--short-captions", action="store_true",
+                   help="shorter, faster captions (main objects only) instead of detailed ones")
     j.add_argument("--caption-idle", type=float, default=5.0,
                    help="only caption after this many quiet seconds (so captions don't delay answers)")
     j.add_argument("--record-baseline", action="store_true",
@@ -1346,6 +1375,7 @@ def main():
     guide = Guide(args.model, four_bit=not args.no_4bit)
     if args.max_reply_tokens:
         guide.max_reply_tokens = args.max_reply_tokens
+    guide.detailed_captions = not args.short_captions
     guide.load_model()  # before V-JEPA: two threads importing transformers at once can fail
 
     memory = recorder = None
