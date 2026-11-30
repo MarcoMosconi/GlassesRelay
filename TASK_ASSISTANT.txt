@@ -105,7 +105,11 @@ The models on the laptop:
     JAVA_HOME=/usr/lib/jvm/java-21-openjdk-amd64 ./gradlew assembleDebug
 
   Gradle 8.14 does not run on Java 25, so point JAVA_HOME to a JDK 17 or 21.
-  Android Studio uses its own JDK and does not need this.
+  Android Studio uses its own JDK and does not need this. (In Android Studio: Build -> Build APK(s).)
+
+  Share only the APK in app/build/outputs/apk/debug/. The one in app/build/intermediates/ is
+  rewritten by Android Studio's Run button as a "testOnly" build: phones refuse to install it
+  from a file and say "App not installed as package appears to be invalid".
 
 
 5. RUNNING IT
@@ -204,7 +208,10 @@ The models on the laptop:
 9. TESTING WITHOUT GLASSES
 --------------------------
 
-  - Phone camera: the Glasses Relay app can stream from the phone's own camera.
+  - Phone camera: the Glasses Relay app can stream from the phone's own camera. In this mode
+    "Tap to talk on phone" uses the phone's microphone (Android speech recognition, in the
+    phone's language); tap "Stop talking" or just stop speaking. guide.py runs unchanged with
+    the default --mic glasses, and replies are spoken by the phone (/speak).
   - Recorded videos: davis_relay.py pretends to be the phone and streams the DAVIS 2017 videos.
     You type questions in its window instead of speaking:
 

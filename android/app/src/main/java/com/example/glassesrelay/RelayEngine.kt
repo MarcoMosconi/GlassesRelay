@@ -108,6 +108,18 @@ class RelayEngine private constructor(private val app: Application) {
   private var phoneProvider: ProcessCameraProvider? = null
   private val phoneAnalysisExecutor = Executors.newSingleThreadExecutor()
   @Volatile private var phoneCaptureRunning = false
+  // Phone-microphone push-to-talk (phone camera mode). Created on first use, on the main thread.
+  private val phoneListener by lazy {
+    PhoneListener(
+        app,
+        onFinal = { text ->
+          server.publishTranscript(text)
+          _ui.update { it.copy(transcript = text, error = null) }
+        },
+        onListening = { on -> _ui.update { it.copy(listening = on) } },
+        onProblem = { msg -> _ui.update { it.copy(error = msg) } },
+    )
+  }
   private var phoneLastFrameNs = 0L
   private val phoneJpeg = ByteArrayOutputStream(256 * 1024)
 
@@ -212,9 +224,20 @@ class RelayEngine private constructor(private val app: Application) {
   }
 
   fun stopListening() {
+    if (_ui.value.source == CameraSource.PHONE) {
+      phoneListener.stop()   // listening turns false when the final text arrives
+      return
+    }
     val current = speech ?: return
     current.stop()
     _ui.update { it.copy(listening = false) }
+  }
+
+  /** Phone camera mode: push-to-talk on the phone's microphone (needs RECORD_AUDIO). Main thread. */
+  fun startPhoneListening() {
+    if (_ui.value.source != CameraSource.PHONE || !_ui.value.isActive) return
+    _ui.update { it.copy(error = null) }
+    phoneListener.start()
   }
 
   private fun fail(msg: String) {
@@ -408,6 +431,7 @@ class RelayEngine private constructor(private val app: Application) {
 
   fun stop() {
     if (_ui.value.source == CameraSource.PHONE) {
+      if (_ui.value.listening) phoneListener.cancel()
       teardownPhoneCamera()
       server.streaming = false
       _preview.value = null

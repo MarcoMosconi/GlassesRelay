@@ -5,6 +5,7 @@ import android.Manifest.permission.BLUETOOTH_CONNECT
 import android.Manifest.permission.CAMERA
 import android.Manifest.permission.INTERNET
 import android.Manifest.permission.POST_NOTIFICATIONS
+import android.Manifest.permission.RECORD_AUDIO
 import android.os.Bundle
 import android.view.WindowManager
 import androidx.activity.ComponentActivity
@@ -101,6 +102,7 @@ class MainActivity : ComponentActivity() {
             onStartGlasses = { vm.start(::requestWearablesPermission) },
             onStartPhone = ::requestPhoneCamera,
             onRequestPermission = ::requestWearablesPermission,
+            onPhoneMic = ::requestPhoneMic,
         )
       }
     }
@@ -109,6 +111,19 @@ class MainActivity : ComponentActivity() {
   private val phoneCameraPermission = registerForActivityResult(RequestPermission()) { granted ->
     if (granted) vm.startPhoneCamera(this)
     else vm.showError("Phone camera permission was not granted.")
+  }
+
+  private val phoneMicPermission = registerForActivityResult(RequestPermission()) { granted ->
+    if (granted) vm.startPhoneListening()
+    else vm.showError("Microphone permission was not granted.")
+  }
+
+  private fun requestPhoneMic() {
+    if (checkSelfPermission(RECORD_AUDIO) == android.content.pm.PackageManager.PERMISSION_GRANTED) {
+      vm.startPhoneListening()
+    } else {
+      phoneMicPermission.launch(RECORD_AUDIO)
+    }
   }
 
   private fun requestPhoneCamera() {
@@ -133,6 +148,7 @@ private fun RelayScreen(
     onStartGlasses: () -> Unit,
     onStartPhone: () -> Unit,
     onRequestPermission: suspend (Permission) -> PermissionStatus,
+    onPhoneMic: () -> Unit,
 ) {
   val ui by vm.ui.collectAsStateWithLifecycle()
   val preview by vm.preview.collectAsStateWithLifecycle()
@@ -216,17 +232,22 @@ private fun RelayScreen(
     }
 
     // Main controls
-    if (live && !phoneSource) {
+    if (live) {
+      val micName = if (phoneSource) "Phone microphone" else "Glasses microphone"
       OutlinedButton(
           onClick = {
-            if (ui.listening) vm.stopListening() else vm.startListening(onRequestPermission)
+            when {
+              ui.listening -> vm.stopListening()
+              phoneSource -> onPhoneMic()
+              else -> vm.startListening(onRequestPermission)
+            }
           },
           modifier = Modifier.fillMaxWidth(),
       ) {
-        Text(if (ui.listening) "Stop talking" else "Tap to talk on glasses")
+        Text(if (ui.listening) "Stop talking" else if (phoneSource) "Tap to talk on phone" else "Tap to talk on glasses")
       }
       Text(
-          if (ui.transcript.isBlank()) "Glasses microphone: ${if (ui.listening) "listening… tap Stop talking when done" else "off"}"
+          if (ui.transcript.isBlank()) "$micName: ${if (ui.listening) "listening… tap Stop talking when done" else "off"}"
           else "Heard: ${ui.transcript}",
           color = Color(0xFF9A9AA0),
           fontSize = 13.sp,
