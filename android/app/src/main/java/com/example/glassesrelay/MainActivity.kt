@@ -2,6 +2,7 @@ package com.example.glassesrelay
 
 import android.Manifest.permission.BLUETOOTH
 import android.Manifest.permission.BLUETOOTH_CONNECT
+import android.Manifest.permission.CAMERA
 import android.Manifest.permission.INTERNET
 import android.Manifest.permission.POST_NOTIFICATIONS
 import android.os.Bundle
@@ -9,6 +10,7 @@ import android.view.WindowManager
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts.RequestMultiplePermissions
+import androidx.activity.result.contract.ActivityResultContracts.RequestPermission
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
@@ -96,9 +98,24 @@ class MainActivity : ComponentActivity() {
             vm = vm,
             onRegister = { vm.register(this) },
             onUnregister = { vm.unregister(this) },
-            onStart = { vm.start(::requestWearablesPermission) },
+            onStartGlasses = { vm.start(::requestWearablesPermission) },
+            onStartPhone = ::requestPhoneCamera,
+            onRequestPermission = ::requestWearablesPermission,
         )
       }
+    }
+  }
+
+  private val phoneCameraPermission = registerForActivityResult(RequestPermission()) { granted ->
+    if (granted) vm.startPhoneCamera(this)
+    else vm.showError("Phone camera permission was not granted.")
+  }
+
+  private fun requestPhoneCamera() {
+    if (checkSelfPermission(CAMERA) == android.content.pm.PackageManager.PERMISSION_GRANTED) {
+      vm.startPhoneCamera(this)
+    } else {
+      phoneCameraPermission.launch(CAMERA)
     }
   }
 
@@ -113,11 +130,14 @@ private fun RelayScreen(
     vm: RelayEngine,
     onRegister: () -> Unit,
     onUnregister: () -> Unit,
-    onStart: () -> Unit,
+    onStartGlasses: () -> Unit,
+    onStartPhone: () -> Unit,
+    onRequestPermission: suspend (Permission) -> PermissionStatus,
 ) {
   val ui by vm.ui.collectAsStateWithLifecycle()
   val preview by vm.preview.collectAsStateWithLifecycle()
   val live = ui.streamState == StreamState.STREAMING
+  val phoneSource = ui.source == CameraSource.PHONE
 
   Column(
       Modifier.fillMaxSize()
@@ -128,6 +148,14 @@ private fun RelayScreen(
       verticalArrangement = Arrangement.spacedBy(14.dp),
   ) {
     Text("Glasses Relay", fontSize = 24.sp, fontWeight = FontWeight.SemiBold, color = Color.White)
+
+    Text("Camera source", color = Color(0xFF9A9AA0), fontSize = 13.sp)
+    Choice(
+        listOf(CameraSource.GLASSES to "Glasses", CameraSource.PHONE to "Phone camera"),
+        ui.source,
+        enabled = !ui.isActive && !ui.busy,
+        onPick = vm::setSource,
+    )
 
     // Where to point the laptop
     Column(
@@ -154,6 +182,9 @@ private fun RelayScreen(
     // Status
     val status =
         when {
+          phoneSource && ui.busy -> "Starting phone camera…"
+          phoneSource && live -> "PHONE CAMERA LIVE · ${ui.resolution} · ${"%.0f".format(ui.liveFps)} fps"
+          phoneSource -> "Ready · phone back camera"
           !ui.sdkReady -> "Waiting for Bluetooth permission…"
           !ui.isRegistered -> "Step 1: tap Connect to link this app in Meta AI"
           live -> "LIVE · ${ui.resolution} · ${"%.0f".format(ui.liveFps)} fps"
@@ -161,7 +192,6 @@ private fun RelayScreen(
           else -> "Ready · glasses seen: ${ui.glassesFound}"
         }
     Text(status, color = if (live) Color(0xFFE5484D) else Color.White, fontSize = 16.sp)
-
     ui.error?.let {
       Row(verticalAlignment = Alignment.CenterVertically) {
         Text(it, color = Color(0xFFF5A524), fontSize = 13.sp, modifier = Modifier.weight(1f))
@@ -179,24 +209,41 @@ private fun RelayScreen(
     ) {
       val img = preview
       if (img != null) {
-        Image(img, contentDescription = "Glasses preview", contentScale = ContentScale.Fit)
+        Image(img, contentDescription = if (phoneSource) "Phone camera preview" else "Glasses preview", contentScale = ContentScale.Fit)
       } else {
         Text("No video", color = Color(0xFF55555A))
       }
     }
 
     // Main controls
-    if (!ui.isRegistered) {
+    if (live && !phoneSource) {
+      OutlinedButton(
+          onClick = {
+            if (ui.listening) vm.stopListening() else vm.startListening(onRequestPermission)
+          },
+          modifier = Modifier.fillMaxWidth(),
+      ) {
+        Text(if (ui.listening) "Stop talking" else "Tap to talk on glasses")
+      }
+      Text(
+          if (ui.transcript.isBlank()) "Glasses microphone: ${if (ui.listening) "listening… tap Stop talking when done" else "off"}"
+          else "Heard: ${ui.transcript}",
+          color = Color(0xFF9A9AA0),
+          fontSize = 13.sp,
+      )
+    }
+
+    if (!phoneSource && !ui.isRegistered) {
       Button(onClick = onRegister, enabled = ui.sdkReady, modifier = Modifier.fillMaxWidth()) {
         Text("Connect to Meta AI")
       }
     } else if (!ui.isActive) {
       Button(
-          onClick = onStart,
-          enabled = !ui.busy,
+          onClick = if (phoneSource) onStartPhone else onStartGlasses,
+          enabled = !ui.busy && (phoneSource || (ui.isRegistered && ui.sdkReady)),
           modifier = Modifier.fillMaxWidth().height(52.dp),
       ) {
-        Text(if (ui.busy) "Starting…" else "Start streaming", fontSize = 16.sp)
+        Text(if (ui.busy) "Starting…" else if (phoneSource) "Start phone camera stream" else "Start glasses stream", fontSize = 16.sp)
       }
     } else {
       Button(
@@ -208,34 +255,43 @@ private fun RelayScreen(
       }
     }
 
-    // Settings (take effect on next Start)
-    Text("Resolution", color = Color(0xFF9A9AA0), fontSize = 13.sp)
-    Choice(
-        listOf(
-            VideoQuality.LOW to "360×640",
-            VideoQuality.MEDIUM to "504×896",
-            VideoQuality.HIGH to "720×1280",
-        ),
-        ui.quality,
-        enabled = !ui.isActive,
-        onPick = vm::setQuality,
-    )
-    Text("Frame rate", color = Color(0xFF9A9AA0), fontSize = 13.sp)
-    Choice(
-        listOf(7, 15, 24, 30).map { it to "$it fps" },
-        ui.fps,
-        enabled = !ui.isActive,
-        onPick = vm::setFps,
-    )
+    // Glasses SDK quality controls do not apply to the phone camera.
+    if (phoneSource) {
+      Text(
+          "Phone camera uses the back camera at its default resolution, sending about 6 frames per second.",
+          color = Color(0xFF6E6E73),
+          fontSize = 12.sp,
+      )
+    } else {
+      Text("Resolution", color = Color(0xFF9A9AA0), fontSize = 13.sp)
+      Choice(
+          listOf(
+              VideoQuality.LOW to "360×640",
+              VideoQuality.MEDIUM to "504×896",
+              VideoQuality.HIGH to "720×1280",
+          ),
+          ui.quality,
+          enabled = !ui.isActive,
+          onPick = vm::setQuality,
+      )
+      Text("Frame rate", color = Color(0xFF9A9AA0), fontSize = 13.sp)
+      Choice(
+          listOf(7, 15, 24, 30).map { it to "$it fps" },
+          ui.fps,
+          enabled = !ui.isActive,
+          onPick = vm::setFps,
+      )
+    }
     Text("JPEG quality (to laptop)", color = Color(0xFF9A9AA0), fontSize = 13.sp)
     Choice(
         listOf(60 to "Low", 80 to "Medium", 92 to "High"),
         ui.jpegQuality,
-        enabled = true,
+        enabled = !phoneSource || !ui.isActive,
         onPick = vm::setJpegQuality,
     )
     Text(
-        "Over Bluetooth the glasses often look sharper at a lower resolution/frame rate. " +
+        (if (phoneSource) "Phone camera mode does not use the glasses microphone. "
+        else "Over Bluetooth the glasses often look sharper at a lower resolution/frame rate. ") +
             "Streaming continues if you leave the app; stop it here or from the notification.",
         color = Color(0xFF6E6E73),
         fontSize = 12.sp,

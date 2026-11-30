@@ -33,7 +33,9 @@ class RelayService : Service() {
     startForeground(
         NOTIFICATION_ID,
         buildNotification(),
-        ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE,
+        if (intent?.getBooleanExtra(EXTRA_PHONE_CAMERA, false) == true)
+            ServiceInfo.FOREGROUND_SERVICE_TYPE_CAMERA
+        else ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE,
     )
     acquireLocks()
     // If Android kills the process anyway, don't restart it: the glasses session is gone.
@@ -88,7 +90,7 @@ class RelayService : Service() {
             ?: "no Wi-Fi network"
     return Notification.Builder(this, CHANNEL_ID)
         .setSmallIcon(android.R.drawable.presence_video_online)
-        .setContentTitle("Streaming the glasses camera")
+        .setContentTitle("Streaming camera")
         .setContentText(url)
         .setContentIntent(open)
         .setOngoing(true)
@@ -97,6 +99,7 @@ class RelayService : Service() {
   }
 
   companion object {
+    const val EXTRA_PHONE_CAMERA = "phone_camera"
     private const val CHANNEL_ID = "streaming"
     private const val NOTIFICATION_ID = 1
     private const val ACTION_STOP = "com.example.glassesrelay.STOP"

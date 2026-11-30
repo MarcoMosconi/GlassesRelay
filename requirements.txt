@@ -8,3 +8,6 @@ opencv-python
 numpy
 pyyaml
 faster-whisper   # speech-to-text for coach.py
+requests
+Pillow
+pyttsx3
