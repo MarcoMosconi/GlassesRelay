@@ -255,10 +255,10 @@ private fun RelayScreen(
       }
     }
 
-    // Glasses SDK quality controls do not apply to the phone camera.
+    // Glasses SDK resolution choices do not apply to the phone camera; the frame rate does.
     if (phoneSource) {
       Text(
-          "Phone camera uses the back camera at its default resolution, sending about 6 frames per second.",
+          "Phone camera uses the back camera at up to 1280×720, at the frame rate below.",
           color = Color(0xFF6E6E73),
           fontSize = 12.sp,
       )
@@ -274,14 +274,14 @@ private fun RelayScreen(
           enabled = !ui.isActive,
           onPick = vm::setQuality,
       )
-      Text("Frame rate", color = Color(0xFF9A9AA0), fontSize = 13.sp)
-      Choice(
-          listOf(7, 15, 24, 30).map { it to "$it fps" },
-          ui.fps,
-          enabled = !ui.isActive,
-          onPick = vm::setFps,
-      )
     }
+    Text("Frame rate", color = Color(0xFF9A9AA0), fontSize = 13.sp)
+    Choice(
+        listOf(7, 15, 24, 30).map { it to "$it fps" },
+        ui.fps,
+        enabled = !ui.isActive,
+        onPick = vm::setFps,
+    )
     Text("JPEG quality (to laptop)", color = Color(0xFF9A9AA0), fontSize = 13.sp)
     Choice(
         listOf(60 to "Low", 80 to "Medium", 92 to "High"),

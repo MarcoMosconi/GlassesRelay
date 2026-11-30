@@ -5,14 +5,15 @@ import android.app.Application
 import android.content.Context
 import android.content.Intent
 import android.graphics.BitmapFactory
-import android.os.Handler
-import android.os.Looper
 import android.util.Log
 import android.util.Size
 import androidx.camera.core.CameraSelector
-import androidx.camera.core.ImageCapture
-import androidx.camera.core.ImageCaptureException
+import android.graphics.Bitmap
+import androidx.camera.core.ImageAnalysis
 import androidx.camera.core.ImageProxy
+import androidx.camera.core.resolutionselector.ResolutionSelector
+import androidx.camera.core.resolutionselector.ResolutionStrategy
+import java.io.ByteArrayOutputStream
 import androidx.camera.lifecycle.ProcessCameraProvider
 import androidx.lifecycle.LifecycleOwner
 import androidx.compose.ui.graphics.ImageBitmap
@@ -105,10 +106,10 @@ class RelayEngine private constructor(private val app: Application) {
   private var monitoring = false
   private var sdkInitialized = false
   private var phoneProvider: ProcessCameraProvider? = null
-  private var phoneCapture: ImageCapture? = null
-  private val phoneHandler = Handler(Looper.getMainLooper())
-  private val phoneCaptureExecutor = Executors.newSingleThreadExecutor()
+  private val phoneAnalysisExecutor = Executors.newSingleThreadExecutor()
   @Volatile private var phoneCaptureRunning = false
+  private var phoneLastFrameNs = 0L
+  private val phoneJpeg = ByteArrayOutputStream(256 * 1024)
 
   init {
     server.speaker = GlassesSpeaker(app)   // POST /speak -> glasses speakers (via Bluetooth audio)
@@ -260,7 +261,11 @@ class RelayEngine private constructor(private val app: Application) {
     }
   }
 
-  /** Start the phone's back camera and publish its still frames through the same MJPEG relay. */
+  /**
+   * Start the phone's back camera and publish its frames through the same MJPEG relay.
+   * Uses CameraX ImageAnalysis (a continuous video feed), throttled to the fps chosen in the app.
+   * (Still captures with ImageCapture.takePicture topped out at about 2 fps.)
+   */
   fun startPhoneCamera(owner: LifecycleOwner) {
     if (_ui.value.isActive || _ui.value.busy) return
     _ui.update { it.copy(busy = true, error = null, source = CameraSource.PHONE) }
@@ -269,19 +274,24 @@ class RelayEngine private constructor(private val app: Application) {
     future.addListener({
       try {
         val provider = future.get()
-        val capture = ImageCapture.Builder()
-            .setCaptureMode(ImageCapture.CAPTURE_MODE_MINIMIZE_LATENCY)
-            .setTargetResolution(Size(720, 1280))
-            .setJpegQuality(_ui.value.jpegQuality)
+        val analysis = ImageAnalysis.Builder()
+            .setResolutionSelector(
+                ResolutionSelector.Builder()
+                    .setResolutionStrategy(
+                        ResolutionStrategy(Size(1280, 720), ResolutionStrategy.FALLBACK_RULE_CLOSEST_LOWER_THEN_HIGHER))
+                    .build())
+            .setBackpressureStrategy(ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST)  // drop frames, never lag
+            .setOutputImageFormat(ImageAnalysis.OUTPUT_IMAGE_FORMAT_RGBA_8888)
+            .setOutputImageRotationEnabled(true)                                 // upright frames
             .build()
-        provider.unbindAll()
-        provider.bindToLifecycle(owner, CameraSelector.DEFAULT_BACK_CAMERA, capture)
-        phoneProvider = provider
-        phoneCapture = capture
+        phoneLastFrameNs = 0L
         phoneCaptureRunning = true
+        analysis.setAnalyzer(phoneAnalysisExecutor) { image -> onPhoneFrame(image) }
+        provider.unbindAll()
+        provider.bindToLifecycle(owner, CameraSelector.DEFAULT_BACK_CAMERA, analysis)
+        phoneProvider = provider
         server.streaming = true
         _ui.update { it.copy(busy = false, streamState = StreamState.STREAMING, sessionState = DeviceSessionState.IDLE) }
-        capturePhoneFrame()
       } catch (e: Exception) {
         fail("Could not start phone camera: ${e.message}")
         teardownPhoneCamera()
@@ -289,39 +299,32 @@ class RelayEngine private constructor(private val app: Application) {
     }, app.mainExecutor)
   }
 
-  private fun capturePhoneFrame() {
-    if (!phoneCaptureRunning) return
-    val capture = phoneCapture ?: return
-    capture.takePicture(phoneCaptureExecutor, object : ImageCapture.OnImageCapturedCallback() {
-      override fun onCaptureSuccess(image: ImageProxy) {
-        try {
-          val buffer = image.planes[0].buffer
-          val jpeg = ByteArray(buffer.remaining())
-          buffer.get(jpeg)
-          server.publish(jpeg, image.width, image.height, System.nanoTime() / 1_000)
-          updatePreview(jpeg, image.width, image.height)
-          if (_ui.value.resolution.isEmpty()) _ui.update { it.copy(resolution = "${image.width}×${image.height}") }
-        } catch (e: Exception) {
-          Log.w(TAG, "phone camera frame failed", e)
-        } finally {
-          image.close()
-          phoneHandler.postDelayed({ capturePhoneFrame() }, 150L)
-        }
-      }
-
-      override fun onError(exception: ImageCaptureException) {
-        Log.w(TAG, "phone camera capture failed", exception)
-        if (phoneCaptureRunning) phoneHandler.postDelayed({ capturePhoneFrame() }, 500L)
-      }
-    })
+  /** Runs on phoneAnalysisExecutor for every camera frame. */
+  private fun onPhoneFrame(image: ImageProxy) {
+    try {
+      if (!phoneCaptureRunning) return
+      val now = System.nanoTime()
+      val minGapNs = 1_000_000_000L / _ui.value.fps.coerceAtLeast(1)
+      if (phoneLastFrameNs != 0L && now - phoneLastFrameNs < minGapNs * 9 / 10) return
+      phoneLastFrameNs = now
+      val bitmap = image.toBitmap()   // rotation already applied
+      phoneJpeg.reset()
+      bitmap.compress(Bitmap.CompressFormat.JPEG, _ui.value.jpegQuality, phoneJpeg)
+      val jpeg = phoneJpeg.toByteArray()
+      server.publish(jpeg, bitmap.width, bitmap.height, image.imageInfo.timestamp / 1_000)
+      updatePreview(jpeg, bitmap.width, bitmap.height)
+      if (_ui.value.resolution.isEmpty()) _ui.update { it.copy(resolution = "${bitmap.width}×${bitmap.height}") }
+    } catch (e: Exception) {
+      Log.w(TAG, "phone camera frame failed", e)
+    } finally {
+      image.close()
+    }
   }
 
   private fun teardownPhoneCamera() {
     phoneCaptureRunning = false
-    phoneHandler.removeCallbacksAndMessages(null)
     phoneProvider?.unbindAll()
     phoneProvider = null
-    phoneCapture = null
   }
 
   private fun openSession() {
