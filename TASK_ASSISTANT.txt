@@ -1,0 +1,246 @@
+GLASSES TASK ASSISTANT - SETUP AND USER GUIDE
+=============================================
+Branch: task-assistant
+
+
+1. WHAT IT IS
+-------------
+A voice assistant for Ray-Ban Meta glasses that watches what you do through the glasses'
+camera and helps you while you work. It can:
+
+  - answer questions about what you are looking at ("what is this screw for?")
+  - remember where you put things ("where did I leave my keys?")
+  - coach you through a task step by step from a checklist (for example, assembling a shelf).
+    It notices when a step is done and tells you the next one.
+
+Everything runs locally: the phone is a bridge, and the laptop runs the AI models.
+
+
+2. HOW IT WORKS
+---------------
+
+  Ray-Ban Meta --Bluetooth--> Android phone (Glasses Relay app) --Wi-Fi--> laptop (guide.py)
+
+    camera      ------------> /stream      (MJPEG video)      ----------> V-JEPA 2
+    microphone  ------------> /transcript  (what you said)    ----------> Qwen3-VL
+    speakers    <------------ POST /speak  (text-to-speech)   <---------- the reply
+
+The models on the laptop:
+
+  V-JEPA 2  (facebook/vjepa2-vitl-fpc16-256-ssv2)
+      A video model that runs all the time on the last few seconds of video. It does three things:
+      - recognises the current action ("Putting something on a surface", "Twisting something", ...)
+      - keeps a timeline of recent actions, so Qwen knows what you did before the moment you ask
+      - decides which moments to save to memory: when you put something down, or when the
+        view changes (for example, you walk into another room)
+
+  Qwen3-VL  (default Qwen/Qwen3-VL-4B-Instruct)
+      A vision-language model. It runs only when you ask something. It looks at a short clip,
+      the current frame, the checklist and V-JEPA's timeline, and writes a short spoken reply.
+      In task mode it also decides whether the current step is finished.
+      When nobody is asking anything, it writes a caption for each saved memory moment.
+
+
+3. WHAT'S IN THE REPO
+---------------------
+
+  android/                  The Glasses Relay phone app (Kotlin, Android Studio)
+    MjpegServer.kt          HTTP server: /, /stream, /snapshot.jpg, /status, /transcript, POST /speak
+    RelayEngine.kt          glasses -> frames -> server; glasses speech recognition
+    GlassesSpeaker.kt       text-to-speech that plays on the glasses (used by /speak)
+
+  laptop/
+    guide.py                THE MAIN PROGRAM: questions + memory + task coach
+    task.py                 checklist logic (shared by guide.py and coach.py)
+    action_log.py           turns V-JEPA predictions into a timeline of actions
+    tasks/shelf.txt         example checklist (English)
+    tasks/scaffale.txt      the same checklist in Italian
+    record.py               saves the stream to frames / mp4
+    davis_relay.py          fake phone: streams DAVIS videos, for testing without glasses
+    davis_eval.py           scores which moments the memory saved (uses DAVIS masks)
+
+    Older / standalone demos (not needed for the assistant):
+    coach.py                earlier task coach (Ollama + Qwen2.5-VL); guide.py --task replaces it
+    vjepa.py                live V-JEPA action recognition
+    vjepa_anticipation.py   V-JEPA NOW + NEXT (the predictor imagines the next seconds)
+    compare.py              V-JEPA vs TimeSformer vs VideoMAE on the same frames
+    seg_live.py             segmentation with the LoRA fine-tuned V-JEPA (needs checkpoint/)
+    jepa_qwen.py            V-JEPA + Qwen activity description
+    jepa_qwen_safety.py     V-JEPA + Qwen safety monitor
+    activity.py, vjepa-*.py YOLO pose/object experiments
+
+
+4. ONE-TIME SETUP
+-----------------
+
+4.1 Phone (Android 12 or newer)
+
+  1. Install the Meta AI app and pair the glasses.
+  2. In Meta AI, turn on Developer Mode (settings of the glasses). It can switch itself off
+     after Meta AI or firmware updates, so check it again if things stop working.
+  3. Install the Glasses Relay app, in one of two ways:
+       - Android Studio: open the android/ folder, plug in the phone (USB debugging on), Run.
+       - APK: build it (see 4.3) and send android/app/build/outputs/apk/debug/app-debug.apk
+         to the phone, for example as a WhatsApp *document*. Allow "install unknown apps".
+     You need a build from the task-assistant branch, because older builds have no /speak.
+  4. For replies in another language, install that voice in Android:
+     Settings -> Text-to-speech -> download the voice (for example Italian).
+
+4.2 Laptop (Python 3.10+)
+
+  From the repo root:
+
+    python3 -m venv .venv
+    .venv/bin/pip install -r requirements.txt
+    .venv/bin/pip install accelerate pyttsx3
+
+  - accelerate is required: Qwen will not load without it.
+  - pyttsx3 is only needed to speak replies on the laptop.
+  - With an NVIDIA GPU, also run "pip install bitsandbytes" (4-bit Qwen, about 3-4 GB of GPU
+    memory) and install the CUDA build of torch instead of the CPU one in requirements.txt.
+  - The models download from Hugging Face the first time you run (a few GB).
+
+4.3 Building the app from the terminal (optional)
+
+    cd android
+    JAVA_HOME=/usr/lib/jvm/java-21-openjdk-amd64 ./gradlew assembleDebug
+
+  Gradle 8.14 does not run on Java 25, so point JAVA_HOME to a JDK 17 or 21.
+  Android Studio uses its own JDK and does not need this.
+
+
+5. RUNNING IT
+-------------
+
+  1. Put the phone and the laptop on the same Wi-Fi. Guest or office networks often block
+     devices from talking to each other; the phone's hotspot always works.
+  2. Put the glasses on (hinges open), open Glasses Relay, tap Start streaming.
+     Note the address shown at the top, for example http://192.168.1.42:8080
+     (you can open it in a browser to check the video).
+  3. In the app, turn on the glasses microphone.
+  4. On the laptop:
+
+       cd laptop
+       ../.venv/bin/python guide.py http://192.168.1.42:8080 --task tasks/shelf.txt
+
+  5. The glasses say step 1. Speak, then tap Stop in the app. The reply is spoken in the glasses.
+
+  Without a GPU, use the smaller model and the fast settings. Otherwise a reply can take
+  minutes and the 4B model may not fit in memory:
+
+       ../.venv/bin/python guide.py http://192.168.1.42:8080 --task tasks/shelf.txt \
+           --model Qwen/Qwen3-VL-2B-Instruct --fast --no-4bit
+
+  Quit with Ctrl+C.
+
+
+6. TALKING TO IT
+----------------
+
+  Ask anything about what you see:
+      "What is this part?"   "Which screw goes here?"   "Is this the right way round?"
+
+  Ask the memory:
+      "Where did I leave my screwdriver?"   "Have you seen my keys?"
+
+  Checklist commands. They work in English and in Italian, whatever --lang is set to:
+      done / next / finished           (fatto / avanti / finito)       -> next step
+      back / previous                  (indietro)                      -> previous step
+      repeat / which step              (ripeti / a che punto sono)     -> say the current step
+      stop / never mind                (basta / lascia stare)          -> clear the conversation
+
+  Qwen can also move to the next step by itself, when the images show that the step is finished.
+
+  Typed commands in the laptop terminal (when using the glasses microphone):
+      n / b / step          next step / previous step / show the current step
+      m <object> <place>    mark that you just put something down (for experiments)
+      status                memory status
+      clear memory          delete all saved moments (type it twice)
+      help                  list the commands
+
+
+7. USEFUL OPTIONS
+-----------------
+
+  --task FILE            coach through a checklist (no --task = questions + memory only)
+  --lang it              language you speak: sets the glasses' voice, Whisper's language and the
+                         fixed replies. Qwen always answers in the language you used.
+                         Default: English.
+  --model NAME           Qwen-VL model (default Qwen/Qwen3-VL-4B-Instruct)
+  --fast                 shorter look, fewer video frames, shorter replies
+  --no-4bit              skip 4-bit loading (use this on CPU)
+  --view images          send Qwen one image instead of a short video (faster)
+  --mic laptop           push-to-talk on the laptop microphone (press Enter) instead of the glasses
+  --speak-on laptop      speak replies on the laptop (choices: glasses, laptop, both)
+  --no-tts               print replies only
+  --jepa-note            also give Qwen V-JEPA's current action labels in question mode
+  --jepa-next            experimental: V-JEPA also predicts the next action
+  --no-memory            don't save or use memories
+  --clear-memory         delete saved moments at startup
+  --no-jepa              no V-JEPA at all (no memory recording, no action timeline)
+
+  Run "guide.py --help" for the full list.
+
+  Files written while running (all in laptop/, all ignored by git):
+      memory/       saved moments: frames, embeddings, captions (kept between runs)
+      last_view/    the images Qwen saw in the last turn, to check its answers
+
+
+8. WRITING YOUR OWN TASK
+------------------------
+
+  A plain text file. First line "# Goal: ...", then one step per line:
+
+      # Goal: Replace a bicycle inner tube
+      Shift to the smallest rear sprocket and open the brake
+      Open the quick release and take the wheel out
+      Use the tyre levers to take one side of the tyre off the rim
+      ...
+
+  Tips:
+  - One physical action per step, something the camera can see being finished.
+  - Write the steps in the language you will speak, because they are read aloud as they are.
+
+
+9. TESTING WITHOUT GLASSES
+--------------------------
+
+  - Phone camera: the Glasses Relay app can stream from the phone's own camera.
+  - Recorded videos: davis_relay.py pretends to be the phone and streams the DAVIS 2017 videos.
+    You type questions in its window instead of speaking:
+
+        terminal 1:  python3 davis_relay.py /path/to/DAVIS
+        terminal 2:  python3 guide.py http://127.0.0.1:8080 --speak-on laptop
+
+    See the header of davis_relay.py for its commands.
+
+
+10. TROUBLESHOOTING
+-------------------
+
+  "Can't reach the phone relay" / the laptop can't open the address
+      Not on the same network, or the network isolates devices. Use the phone's hotspot.
+
+  The stream never starts / "no eligible device"
+      Check Developer Mode in Meta AI, check that the glasses are on with the hinges open,
+      and allow camera access when Meta AI asks.
+
+  "The phone app has no /speak endpoint" -> replies come from the laptop
+      The phone has an old build. Install the one from the task-assistant branch.
+
+  The glasses speak with the wrong accent
+      Install that language's voice in Android's text-to-speech settings, and pass --lang.
+
+  The glasses microphone doesn't understand you
+      Speech recognition runs on Meta's side; its language follows the glasses' settings in Meta AI.
+
+  Replies are very slow
+      On a CPU, V-JEPA and Qwen share the processor. Use --model Qwen/Qwen3-VL-2B-Instruct
+      --fast --no-4bit, and maybe --view images. For a smooth demo use a machine with a GPU
+      (6-8 GB is enough with bitsandbytes).
+
+  Qwen fails to load (device_map / accelerate error)
+      pip install accelerate
+
+  The stream stops after a few minutes with the phone screen off
+      Set Glasses Relay's battery usage to "Unrestricted" in Android settings.
