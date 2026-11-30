@@ -11,3 +11,4 @@ faster-whisper   # speech-to-text for coach.py
 requests
 Pillow
 pyttsx3
+accelerate       # needed by guide.py to load Qwen (device_map)

@@ -50,6 +50,9 @@ from task import Task, parse_reply
 
 TRANSFORMERS_IMPORT_LOCK = threading.Lock()  # transformers' lazy imports aren't thread-safe
 DEFAULT_QWEN = "Qwen/Qwen3-VL-4B-Instruct"
+# The models are public, so don't send a stored login: a stale ~/.cache/huggingface/token makes
+# Hugging Face answer 401 even for public repos. Set HF_TOKEN to use a token anyway.
+HF_TOKEN = os.getenv("HF_TOKEN") or False
 
 
 # ---------------------------------------------------------------------------------------
@@ -470,8 +473,8 @@ class LiveJepa:
         self.torch = torch
         self.device = torch.device("cuda" if use_cuda else "cpu")
         print(f"Loading V-JEPA 2 {self.model_name} on {self.device.type}…", flush=True)
-        self.processor = AutoVideoProcessor.from_pretrained(self.model_name)
-        model = AutoModelForVideoClassification.from_pretrained(self.model_name).eval()
+        self.processor = AutoVideoProcessor.from_pretrained(self.model_name, token=HF_TOKEN)
+        model = AutoModelForVideoClassification.from_pretrained(self.model_name, token=HF_TOKEN).eval()
         self.dtype = torch.float32
         if use_cuda:
             self.dtype = torch.bfloat16 if torch.cuda.is_bf16_supported() else torch.float16
@@ -964,9 +967,9 @@ class Guide:
         f = self.factor
         try:  # cap image size: full-size frames cost thousands of tokens each
             self.processor = AutoProcessor.from_pretrained(
-                self.model_name, size={"shortest_edge": 256 * f * f, "longest_edge": 640 * f * f})
+                self.model_name, token=HF_TOKEN, size={"shortest_edge": 256 * f * f, "longest_edge": 640 * f * f})
         except Exception:
-            self.processor = AutoProcessor.from_pretrained(self.model_name)
+            self.processor = AutoProcessor.from_pretrained(self.model_name, token=HF_TOKEN)
         kwargs = {"device_map": "auto"}
         if self.four_bit:
             try:
@@ -979,9 +982,9 @@ class Guide:
                 print("bitsandbytes isn't installed, so Qwen loads without 4-bit compression "
                       "(pip install bitsandbytes, or use --no-4bit to hide this message).")
         try:
-            self.model = AutoModelForImageTextToText.from_pretrained(self.model_name, dtype="auto", **kwargs)
+            self.model = AutoModelForImageTextToText.from_pretrained(self.model_name, dtype="auto", token=HF_TOKEN, **kwargs)
         except TypeError:  # older transformers
-            self.model = AutoModelForImageTextToText.from_pretrained(self.model_name, torch_dtype="auto", **kwargs)
+            self.model = AutoModelForImageTextToText.from_pretrained(self.model_name, torch_dtype="auto", token=HF_TOKEN, **kwargs)
         self.model.eval()
         placement = set(str(v) for v in (getattr(self.model, "hf_device_map", None) or {}).values())
         offloaded = placement & {"cpu", "disk"}

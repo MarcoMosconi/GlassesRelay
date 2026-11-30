@@ -92,10 +92,9 @@ The models on the laptop:
 
     python3 -m venv .venv
     .venv/bin/pip install -r requirements.txt
-    .venv/bin/pip install accelerate pyttsx3
 
-  - accelerate is required: Qwen will not load without it.
-  - pyttsx3 is only needed to speak replies on the laptop.
+  - requirements.txt includes accelerate, which Qwen needs to load.
+  - pyttsx3 (also included) is only used to speak replies on the laptop.
   - With an NVIDIA GPU, also run "pip install bitsandbytes" (4-bit Qwen, about 3-4 GB of GPU
     memory) and install the CUDA build of torch instead of the CPU one in requirements.txt.
   - The models download from Hugging Face the first time you run (a few GB).
@@ -241,6 +240,11 @@ The models on the laptop:
 
   Qwen fails to load (device_map / accelerate error)
       pip install accelerate
+
+  "401 Unauthorized" / "Repository Not Found" / "OAuth token signature verification failed"
+      A stale Hugging Face login is stored on the laptop (~/.cache/huggingface/token). guide.py
+      ignores stored logins, so update to the latest task-assistant branch; other scripts may
+      still hit it. Fix it for good with "hf auth logout" (or "hf auth login" with a valid token).
 
   The stream stops after a few minutes with the phone screen off
       Set Glasses Relay's battery usage to "Unrestricted" in Android settings.
