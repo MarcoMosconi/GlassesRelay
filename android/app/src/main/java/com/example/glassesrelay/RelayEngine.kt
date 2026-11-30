@@ -174,7 +174,7 @@ class RelayEngine private constructor(private val app: Application) {
   fun startListening(requestPermission: suspend (Permission) -> PermissionStatus) {
     if (session == null || !_ui.value.isActive) return
     scope.launch {
-      var status = PermissionStatus.Denied
+      var status: PermissionStatus = PermissionStatus.Denied
       Wearables.checkPermissionStatus(Permission.MICROPHONE)
           .onSuccess { status = it }
           .onFailure { e, _ -> fail("Microphone permission check failed: ${e.description}") }
