@@ -111,6 +111,7 @@ class RelayEngine private constructor(private val app: Application) {
   @Volatile private var phoneCaptureRunning = false
 
   init {
+    server.speaker = GlassesSpeaker(app)   // POST /speak -> glasses speakers (via Bluetooth audio)
     try {
       server.start()
     } catch (e: Exception) {

@@ -1,16 +1,13 @@
-// GlassesSpeaker.kt — add to the Glasses Relay Android app.
+// GlassesSpeaker.kt — speaks text with Android's built-in TextToSpeech. When the glasses are
+// connected to the phone over Bluetooth, Android sends this audio to the glasses' speakers.
 //
-// Speaks text with Android's built-in TextToSpeech. When the glasses are connected
-// to the phone over Bluetooth, Android sends this audio to the glasses' speakers.
-//
-// Wire it to a new HTTP route on the relay server:
-//   POST /speak   body: {"text": "...", "wait": true}
+// Served by MjpegServer as:
+//   POST /speak   body: {"text": "...", "wait": true, "lang": "it"}   (lang optional, BCP-47)
 //   200 {"ok": true}            -> spoken (after it finished, if wait=true)
-//   400 {"error": "..."}        -> missing text
+//   400 {"error": "..."}        -> missing text / bad JSON
 //   503 {"error": "..."}        -> TTS engine not ready
-// See handleSpeak() at the bottom for the route body.
 
-package com.example.glassesrelay   // <- change to the app's package
+package com.example.glassesrelay
 
 import android.content.Context
 import android.media.AudioAttributes
@@ -54,8 +51,9 @@ class GlassesSpeaker(context: Context) {
     val isReady: Boolean get() = ready
 
     /** Speak [text], replacing anything still playing. Blocks until done if [wait]. */
-    fun speak(text: String, wait: Boolean, timeoutMs: Long = 30_000): Boolean {
+    fun speak(text: String, wait: Boolean, timeoutMs: Long = 30_000, lang: String = ""): Boolean {
         if (!ready) return false
+        if (lang.isNotEmpty()) setLanguage(lang)
         val id = UUID.randomUUID().toString()
         val latch = CountDownLatch(1)
         if (wait) pending[id] = latch
@@ -63,6 +61,14 @@ class GlassesSpeaker(context: Context) {
         if (result != TextToSpeech.SUCCESS) { pending.remove(id); return false }
         if (wait) latch.await(timeoutMs, TimeUnit.MILLISECONDS)
         return true
+    }
+
+    @Volatile private var currentLang = ""
+
+    private fun setLanguage(lang: String) {
+        if (lang == currentLang) return
+        val result = tts.setLanguage(Locale.forLanguageTag(lang))
+        if (result != TextToSpeech.LANG_MISSING_DATA && result != TextToSpeech.LANG_NOT_SUPPORTED) currentLang = lang
     }
 
     fun shutdown() { tts.stop(); tts.shutdown() }
@@ -81,6 +87,7 @@ fun handleSpeak(speaker: GlassesSpeaker, requestBody: String): Pair<Int, String>
     if (text.isEmpty()) return 400 to """{"error":"missing text"}"""
     if (!speaker.isReady) return 503 to """{"error":"text-to-speech not ready"}"""
     val wait = json.optBoolean("wait", true)
-    val ok = speaker.speak(text, wait, timeoutMs = 5_000L + 150L * text.length)
+    val lang = json.optString("lang").trim()
+    val ok = speaker.speak(text, wait, timeoutMs = 5_000L + 150L * text.length, lang = lang)
     return if (ok) 200 to """{"ok":true}""" else 503 to """{"error":"speak failed"}"""
 }

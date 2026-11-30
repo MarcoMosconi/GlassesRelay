@@ -22,6 +22,8 @@ import java.util.concurrent.atomic.AtomicReference
  *   /stream        MJPEG (multipart/x-mixed-replace) live feed
  *   /snapshot.jpg  latest frame
  *   /status        JSON: streaming, resolution, fps, frame count, viewers
+ *   /transcript    last text heard by the glasses microphone (emptied when read)
+ *   POST /speak    {"text": "...", "wait": true, "lang": "it"} -> spoken on the glasses' speakers
  */
 class MjpegServer(val port: Int = 8080) {
 
@@ -42,6 +44,8 @@ class MjpegServer(val port: Int = 8080) {
   private val clients = AtomicInteger(0)
   private val pool = Executors.newCachedThreadPool()
   @Volatile private var serverSocket: ServerSocket? = null
+  /** Set by RelayEngine; null until text-to-speech is created. */
+  @Volatile var speaker: GlassesSpeaker? = null
 
   // Rolling fps over the last second.
   private val stamps = ArrayDeque<Long>()
@@ -98,11 +102,16 @@ class MjpegServer(val port: Int = 8080) {
         s.tcpNoDelay = true
         val input = BufferedInputStream(s.getInputStream())
         val requestLine = readLine(input) ?: return
-        while (true) { // drain headers
+        var contentLength = 0
+        while (true) { // read headers; only Content-Length matters (for POST /speak)
           val line = readLine(input) ?: break
           if (line.isEmpty()) break
+          if (line.startsWith("content-length:", ignoreCase = true))
+              contentLength = line.substringAfter(':').trim().toIntOrNull() ?: 0
         }
-        val path = requestLine.split(" ").getOrNull(1)?.substringBefore('?') ?: "/"
+        val parts = requestLine.split(" ")
+        val method = parts.getOrNull(0) ?: "GET"
+        val path = parts.getOrNull(1)?.substringBefore('?') ?: "/"
         val out = s.getOutputStream()
         when (path) {
           "/", "/index.html" -> send(out, 200, "text/html; charset=utf-8", VIEWER_HTML.toByteArray())
@@ -114,6 +123,18 @@ class MjpegServer(val port: Int = 8080) {
           }
           "/transcript" -> send(out, 200, "text/plain; charset=utf-8", takeTranscript().toByteArray(Charsets.UTF_8))
           "/status" -> send(out, 200, "application/json", statusJson().toByteArray())
+          "/speak" -> {
+            if (method != "POST") {
+              send(out, 405, "application/json", "{\"error\":\"use POST\"}".toByteArray())
+            } else {
+              val body = readBody(input, contentLength.coerceIn(0, MAX_BODY))
+              val sp = speaker
+              val (code, json) =
+                  if (sp == null) 503 to "{\"error\":\"text-to-speech not created\"}"
+                  else handleSpeak(sp, body)
+              send(out, code, "application/json", json.toByteArray())
+            }
+          }
           else -> send(out, 404, "text/plain", "Not found".toByteArray())
         }
       } catch (_: IOException) {
@@ -167,13 +188,27 @@ class MjpegServer(val port: Int = 8080) {
   }
 
   private fun send(out: OutputStream, code: Int, type: String, body: ByteArray) {
-    val reason = when (code) { 200 -> "OK"; 404 -> "Not Found"; else -> "Service Unavailable" }
+    val reason = when (code) {
+      200 -> "OK"; 400 -> "Bad Request"; 404 -> "Not Found"; 405 -> "Method Not Allowed"
+      else -> "Service Unavailable"
+    }
     out.write(
         ("HTTP/1.1 $code $reason\r\nContent-Type: $type\r\nContent-Length: ${body.size}\r\n" +
                 "Cache-Control: no-cache\r\nAccess-Control-Allow-Origin: *\r\nConnection: close\r\n\r\n")
             .toByteArray())
     out.write(body)
     out.flush()
+  }
+
+  private fun readBody(input: BufferedInputStream, length: Int): String {
+    val buf = ByteArray(length)
+    var read = 0
+    while (read < length) {
+      val n = input.read(buf, read, length - read)
+      if (n < 0) break
+      read += n
+    }
+    return String(buf, 0, read, Charsets.UTF_8)
   }
 
   private fun readLine(input: BufferedInputStream): String? {
@@ -189,6 +224,7 @@ class MjpegServer(val port: Int = 8080) {
   companion object {
     private const val TAG = "MjpegServer"
     private const val BOUNDARY = "glassesframe"
+    private const val MAX_BODY = 64 * 1024
 
     /** Every IPv4 LAN address of the phone (Wi-Fi, and hotspot if it's on). */
     fun localAddresses(): List<String> =

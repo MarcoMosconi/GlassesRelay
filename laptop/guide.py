@@ -11,6 +11,11 @@ Run from this directory with: python guide.py http://PHONE_IP:8080
   writes a one-line caption per saved moment. When you ask, the best-matching moments are
   shown to Qwen, which answers with place and time. Memory is kept on disk (folder
   "memory") and survives restarts.
+* Task coach (--task tasks/shelf.txt): Qwen coaches you through a checklist one step at a time.
+  It also gets V-JEPA's timeline of recent actions, so it knows what you did before the frames
+  it sees, and marks a step done when the images show it. Say "done"/"fatto", "back"/"indietro"
+  or "repeat"/"ripeti" (or type n / b / step here) to move through the steps yourself.
+* --lang it: the glasses speak Italian (phone /speak), Whisper listens for Italian.
 * For experiments: --record-baseline also saves one frame every 5 s into "memory_timer",
   and typing "m <object> <place>" in this window marks when you put something down.
   compare_memory.py then compares V-JEPA's moments against the timer.
@@ -31,6 +36,7 @@ import subprocess
 import sys
 import threading
 import time
+import unicodedata
 import warnings
 from datetime import datetime
 from urllib.parse import urlsplit
@@ -38,6 +44,9 @@ from urllib.parse import urlsplit
 import cv2
 import numpy as np
 import requests
+
+from action_log import ActionTimeline
+from task import Task, parse_reply
 
 TRANSFORMERS_IMPORT_LOCK = threading.Lock()  # transformers' lazy imports aren't thread-safe
 DEFAULT_QWEN = "Qwen/Qwen3-VL-4B-Instruct"
@@ -331,17 +340,19 @@ def show_reply(question: str, reply: str):
     print(f"\n{line}\nYou:   {question}\nGuide: {reply}\n{line}", flush=True)
 
 
-def speak_on_glasses(base_url: str, text: str, wait: bool = True) -> bool:
+def speak_on_glasses(base_url: str, text: str, wait: bool = True, lang: str | None = None) -> bool:
     """Ask the phone app to speak `text`; the phone routes audio to the glasses over Bluetooth.
 
-    POST /speak with JSON {"text": ..., "wait": true}. With wait=true the phone answers only
-    after speech finishes, so the next question isn't recorded over the reply.
+    POST /speak with JSON {"text": ..., "wait": true, "lang": "it"}. With wait=true the phone
+    answers only after speech finishes, so the next question isn't recorded over the reply.
     Returns False if the phone can't speak (old app without /speak, or unreachable).
     """
     timeout = (3, 5 + 0.15 * len(text)) if wait else (3, 5)
+    body = {"text": text, "wait": wait}
+    if lang:
+        body["lang"] = lang
     try:
-        response = requests.post(base_url.rstrip("/") + "/speak",
-                                 json={"text": text, "wait": wait}, timeout=timeout)
+        response = requests.post(base_url.rstrip("/") + "/speak", json=body, timeout=timeout)
     except requests.RequestException as exc:
         print(f"Couldn't send reply to the glasses ({exc}); speaking on the laptop instead.")
         return False
@@ -914,14 +925,15 @@ class CaptionInterrupted(Exception):
 class Guide:
     """Qwen-VL: live answers, memory answers and captions."""
 
-    _FILLER = r"(?:(?:yes|yeah|yep|ok|okay|great|perfect|nice|cool|thanks|thank you)\s*)*"
+    _FILLER = (r"(?:(?:yes|yeah|yep|ok|okay|great|perfect|nice|cool|thanks|thank you|"
+               r"si|va bene|bene|perfetto|ottimo|grazie)\s*)*")
     DONE_RE = re.compile(
         rf"{_FILLER}(?:ive found it|ive found them|(?:i\s+)?(?:found it|found them|have found it|have found them)|"
         r"(?:i\s*am|im)\s+done|done|finished|all done|task complete|thats all|there it is|there they are)"
         rf"\s*{_FILLER}"
     )
     STOP_RE = re.compile(
-        rf"{_FILLER}(?:please\s+)?(?:stop|cancel|quit|never ?mind|end task|end the task)"
+        rf"{_FILLER}(?:please\s+)?(?:stop|cancel|quit|never ?mind|end task|end the task|basta|ferma|fermati|lascia stare)"
         rf"(?:\s+please)?\s*{_FILLER}"
     )
 
@@ -938,6 +950,10 @@ class Guide:
         self.lock = threading.Lock()  # one generation at a time (answers and captions share Qwen)
         self.question_waiting = threading.Event()  # set while a question wants Qwen: stops captions
         self.factor = 32 if "qwen3" in model_name.lower() else 28  # image patch size x merge
+        # Task mode (--task): a checklist to coach through, plus V-JEPA's recent action timeline.
+        self.task: Task | None = None
+        self.timeline: ActionTimeline | None = None
+        self.lang: str | None = None  # e.g. "it": fixed replies in that language
 
     # ---- loading --------------------------------------------------------------------------
     def load_model(self):
@@ -1071,11 +1087,43 @@ class Guide:
     @staticmethod
     def _normalize(text: str) -> str:
         text = text.lower().replace("’", "").replace("'", "")
+        text = unicodedata.normalize("NFKD", text).encode("ascii", "ignore").decode()  # "sì" -> "si"
         return " ".join(re.sub(r"[^a-z ]+", " ", text).split())
 
+    # Checklist commands (task mode), English and Italian. Matched on _normalize()d text, so
+    # accents are dropped ("più" -> "piu") and only whole utterances count.
+    TASK_DONE_RE = re.compile(
+        rf"{_FILLER}(?:(?:i\s*am|im|its)\s+)?(?:done|finished|step done|next step|next|"
+        r"fatto|finito|ho fatto|ho finito|avanti|prossimo|prossimo passo|passo successivo|vai avanti)"
+        rf"\s*{_FILLER}")
+    TASK_BACK_RE = re.compile(r"(?:go\s+)?back|previous(?: step)?|indietro|torna indietro|passo precedente")
+    TASK_REPEAT_RE = re.compile(
+        r"(?:repeat|again|what(?: is|s)? the step|which step|current step|"
+        r"ripeti|che passo|a che passo sono|a che punto sono|qual e il passo|passo attuale)(?: please| per favore)?")
+
+    def _say_step(self, ack: bool = False) -> str:
+        task, it = self.task, (self.lang or "").startswith("it")
+        prefix = ("Ok. " if it else "Okay. ") if ack else ""
+        if task.done:
+            return prefix + (f"Tutti i {len(task.steps)} passi sono fatti: {task.goal}." if it
+                             else f"All {len(task.steps)} steps are done: {task.goal}.")
+        return prefix + (f"Passo {task.idx + 1} di {len(task.steps)}: {task.steps[task.idx]}" if it
+                         else f"Step {task.idx + 1} of {len(task.steps)}: {task.steps[task.idx]}")
+
     def check_command(self, question: str) -> str | None:
-        """Handle 'I found it' / 'stop'. Returns a reply, or None for a normal question."""
+        """Handle 'I found it' / 'stop' and checklist commands. Returns a reply, or None."""
         normalized = self._normalize(question)
+        if self.task is not None:
+            if self.TASK_DONE_RE.fullmatch(normalized):
+                self.task.move(+1)
+                self.history = []
+                return self._say_step(ack=True)
+            if self.TASK_BACK_RE.fullmatch(normalized):
+                self.task.move(-1)
+                self.history = []
+                return self._say_step()
+            if self.TASK_REPEAT_RE.fullmatch(normalized):
+                return self._say_step()
         if self.STOP_RE.fullmatch(normalized):
             self.goal, self.history = None, []
             return "Okay, I'll stop. Ask me anything when you need me."
@@ -1104,8 +1152,35 @@ class Guide:
         "on a screen or phone are pictures, not real locations. Answer in one to three short "
         "spoken sentences, no lists or markdown. Never claim to see something that isn't visible; "
         "if unsure, say so and tell the wearer where to look next. Ground locations in visible "
-        "landmarks (for example 'on the table next to the keyboard')."
+        "landmarks (for example 'on the table next to the keyboard'). Reply in the language the "
+        "wearer speaks."
     )
+
+    TASK_RULES = (
+        "You are also coaching the wearer through the checklist below, one step at a time. Give ONE "
+        "concrete next action for the current step. 'Recent motion' comes from the V-JEPA 2 video "
+        "model watching the glasses all the time: its labels are generic templates ('something' = "
+        "some object) and can be wrong, so use it only to know what the wearer did BEFORE the "
+        "attached images and trust the images for which objects are involved. Set step_done to true "
+        "only if the images show the current step is finished; if so, also tell the wearer the next "
+        "step. Return only JSON: {\"say\": \"<what to say aloud>\", \"step_done\": true or false}"
+    )
+
+    def _task_block(self) -> str:
+        if self.task is None:
+            return ""
+        timeline = self.timeline.summary() if self.timeline is not None else "(V-JEPA is off)"
+        return (f"{self.TASK_RULES}\n{self.task.prompt()}\n"
+                f"Recent motion (automatic, oldest first):\n{timeline}\n")
+
+    def _finish_task_reply(self, raw: str) -> str:
+        """Task mode: parse Qwen's JSON, advance the checklist if the step is done."""
+        say, step_done = parse_reply(raw)
+        if step_done and not self.task.done:
+            self.task.move(+1)
+            print(f"(step done → {self.task.step()})", flush=True)
+        self.task.last_instruction = say
+        return say
 
     # ---- live questions ---------------------------------------------------------------------
     def answer_live(self, question: str, current: np.ndarray | None, video: list[np.ndarray] | None,
@@ -1124,17 +1199,19 @@ class Guide:
         prompt = (
             f"{self.BASE_RULES}\n{view}\n"
             + (f"{jepa_note} Use this only for what is happening over time; trust the images.\n" if jepa_note else "")
-            + f"Current task: {self.goal or question}\n"
-            "Recent conversation (earlier answers describe earlier moments and may be outdated; "
+            + (self._task_block() or f"Current task: {self.goal or question}\n")
+            + "Recent conversation (earlier answers describe earlier moments and may be outdated; "
             f"never repeat an earlier answer, always look again):\n{self._history_text()}\n"
             f"User just said: {question}"
         )
         reply = ""
+        # JSON ({"say", "step_done"}) needs a few more tokens than a plain spoken reply
+        tokens = self.max_reply_tokens + 30 if self.task is not None else None
         if use_video:
             try:
                 content = [{"type": "video"}, {"type": "image"}, {"type": "text", "text": prompt}]
                 reply = self._generate(content, images=[to_pil(current)], videos=[self._video_clip(video)],
-                                       fps=len(video) / max(video_seconds, 0.1))
+                                       fps=len(video) / max(video_seconds, 0.1), max_new_tokens=tokens)
             except Exception as exc:
                 self.video_ok = False
                 print(f"(Qwen video input not supported here: {type(exc).__name__}: {exc}; "
@@ -1142,7 +1219,9 @@ class Guide:
                 return self.answer_live(question, current, None, video_seconds, jepa_note)
         else:
             reply = self._generate([{"type": "image"}, {"type": "text", "text": prompt}],
-                                   images=[to_pil(current)])
+                                   images=[to_pil(current)], max_new_tokens=tokens)
+        if self.task is not None and reply:
+            reply = self._finish_task_reply(reply)
         reply = reply or "I can't tell from this view. Please slowly look around."
         self._remember_turn(question, reply)
         return reply
@@ -1235,9 +1314,11 @@ def save_view(folder: str, named_frames: dict[str, np.ndarray]):
         print(f"(couldn't save view images: {exc})")
 
 
-def start_terminal_commands(memory: MemoryStore | None, recorder: MemoryRecorder | None):
+def start_terminal_commands(memory: MemoryStore | None, recorder: MemoryRecorder | None,
+                            guide: Guide | None = None):
     """Typed commands while the glasses mic is used (the terminal is free then).
 
+    n / b / step         task mode: next step, previous step, show the current step
     m <object> [place]   mark that you just put something down (for compare_memory.py)
     status               show memory status
     recaption            write all captions again (e.g. after switching to detailed captions)
@@ -1252,7 +1333,13 @@ def start_terminal_commands(memory: MemoryStore | None, recorder: MemoryRecorder
             if not cmd:
                 continue
             low = cmd.lower()
-            if low.startswith("m "):
+            task = guide.task if guide is not None else None
+            if low in ("n", "b", "step") and task is not None:
+                task.move({"n": +1, "b": -1, "step": 0}[low])
+                if low != "step":
+                    guide.history = []
+                print(f"(step {task.step()})", flush=True)
+            elif low.startswith("m "):
                 parts = cmd[2:].strip().split(maxsplit=1)
                 obj = parts[0] if parts else ""
                 place = parts[1] if len(parts) > 1 else ""
@@ -1342,6 +1429,12 @@ def main():
     m.add_argument("--no-tts", action="store_true", help="print replies without speaking them")
     m.add_argument("--speak-on", choices=("glasses", "laptop", "both"), default="glasses",
                    help="where replies are spoken (glasses needs the phone's /speak endpoint)")
+    m.add_argument("--lang", default=os.getenv("GUIDE_LANG"),
+                   help="language you speak, e.g. it or en: sets the glasses' voice, Whisper's language "
+                        "and the fixed replies (default: English voice, Whisper auto-detects)")
+    t = parser.add_argument_group("task coach")
+    t.add_argument("--task", help="checklist file (see tasks/shelf.txt): coach through it step by step. "
+                                  "Say 'done'/'fatto' or 'back'/'indietro' to move, 'repeat'/'ripeti' to hear the step")
     args = parser.parse_args()
     if args.fast:  # only override settings the user left at their defaults
         if args.look_seconds == 1.5:
@@ -1376,6 +1469,13 @@ def main():
     if args.max_reply_tokens:
         guide.max_reply_tokens = args.max_reply_tokens
     guide.detailed_captions = not args.short_captions
+    guide.lang = args.lang
+    if args.task:
+        try:
+            guide.task = Task(args.task)
+        except (OSError, ValueError) as exc:
+            parser.error(f"--task: {exc}")
+        print(f"Task: {guide.task.goal} ({len(guide.task.steps)} steps)")
     guide.load_model()  # before V-JEPA: two threads importing transformers at once can fail
 
     memory = recorder = None
@@ -1393,6 +1493,10 @@ def main():
                                       use_action=args.triggers in ("both", "action"),
                                       use_novelty=args.triggers in ("both", "novelty"))
             jepa.callbacks.append(recorder.on_result)
+        if guide.task is not None:
+            # LiveJepa predicts every ~0.3 s, so ask for 3 agreeing predictions (~1 s) per span
+            guide.timeline = ActionTimeline(stable=3)
+            jepa.callbacks.append(guide.timeline.on_jepa_result)
         jepa.start()
     elif memory is not None:
         print("V-JEPA is off, so no new memories are saved (existing ones can still be used).")
@@ -1417,7 +1521,7 @@ def main():
         if args.no_tts:
             return
         use_laptop = args.speak_on in ("laptop", "both")
-        if glasses_speech and not speak_on_glasses(args.relay, reply):
+        if glasses_speech and not speak_on_glasses(args.relay, reply, lang=args.lang):
             glasses_speech = False  # phone can't speak (e.g. no /speak): use the laptop from now on
             use_laptop = True
             if args.speak_on == "glasses":
@@ -1431,11 +1535,16 @@ def main():
         if not transcripts.check():
             raise SystemExit("The phone app has no /transcript endpoint. Update Glasses Relay, "
                              "or run with --mic laptop to use the laptop microphone.")
-        start_terminal_commands(memory, recorder)
+        start_terminal_commands(memory, recorder, guide)
     print(f"Each turn, the images Qwen sees are saved in {view_dir}")
     print("\nReady. Ask about what you see, or e.g. \"where did I leave my headphones?\"")
     if transcripts is not None:
-        print("Typed commands here: 'm <object> <place>' to mark a put-down, 'status', 'clear memory', 'help'.")
+        print("Typed commands here: 'm <object> <place>' to mark a put-down, 'status', 'clear memory', 'help'"
+              + (", 'n'/'b'/'step' for the checklist." if guide.task is not None else "."))
+    if guide.task is not None:
+        first = guide._say_step()
+        show_reply("(task start)", first)
+        speak(first)
 
     try:
         while True:
@@ -1450,7 +1559,7 @@ def main():
                     if audio.size < 1600:
                         print("No speech captured.")
                         continue
-                    segments, _ = whisper.transcribe(audio, language="en", vad_filter=True)
+                    segments, _ = whisper.transcribe(audio, language=args.lang or "en", vad_filter=True)
                     question = " ".join(segment.text.strip() for segment in segments).strip()
                 if not question:
                     print("I didn’t catch that.")

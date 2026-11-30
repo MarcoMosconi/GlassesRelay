@@ -19,6 +19,7 @@ import argparse, base64, json, re, shutil, subprocess, sys, threading, time, url
 import cv2, numpy as np
 from stream import FrameBuffer
 from action_log import ActionLog
+from task import Task, parse_reply
 
 SYSTEM = """You are a hands-on task coach. You see through the camera of the user's smart glasses \
 (first-person view, their hands are usually in frame) and they talk to you while they work.
@@ -32,29 +33,6 @@ frames; trust the images for which objects are involved.
 - Follow the checklist. Set step_done to true only if the images show the current step is finished.
 - Reply in the same language as the user's question.
 Return only JSON: {"say": "<what to say>", "step_done": true or false}"""
-
-
-# ---------------------------------------------------------------- task controller
-class Task:
-    """Checklist file: '# Goal: …' on the first line, then one step per line."""
-    def __init__(self, path):
-        lines = [l.strip() for l in open(path, encoding="utf-8") if l.strip()]
-        self.goal = lines[0].lstrip("#").removeprefix(" Goal:").strip() if lines[0].startswith("#") else "(unspecified)"
-        self.steps = [l for l in lines if not l.startswith("#")]
-        assert self.steps, f"{path}: no steps"
-        self.idx = 0
-        self.last_instruction = ""
-
-    def move(self, d): self.idx = min(max(self.idx + d, 0), len(self.steps))
-    @property
-    def done(self): return self.idx >= len(self.steps)
-    def step(self): return "(all steps done)" if self.done else f"{self.idx + 1}/{len(self.steps)}: {self.steps[self.idx]}"
-
-    def prompt(self):
-        marks = "\n".join(f"  [{'x' if i < self.idx else '>' if i == self.idx else ' '}] {i + 1}. {s}"
-                          for i, s in enumerate(self.steps))
-        return f"Goal: {self.goal}\nChecklist:\n{marks}\nCurrent step: {self.step()}\n" \
-               f"Your last instruction: {self.last_instruction or '(none yet)'}"
 
 
 # ---------------------------------------------------------------- speech to text
@@ -133,15 +111,6 @@ class HFQwen:
                                                return_dict=True, return_tensors="pt")
         out = self.model.generate(**inputs, max_new_tokens=160, do_sample=False)
         return self.proc.batch_decode(out[:, inputs["input_ids"].shape[1]:], skip_special_tokens=True)[0]
-
-
-def parse_reply(text):
-    m = re.search(r"\{.*\}", text, re.S)
-    try:
-        d = json.loads(m.group(0)) if m else {}
-        return str(d.get("say", "")).strip() or text.strip(), bool(d.get("step_done", False))
-    except json.JSONDecodeError:
-        return text.strip(), False
 
 
 # ---------------------------------------------------------------- text to speech
