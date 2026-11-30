@@ -5,7 +5,16 @@ import android.app.Application
 import android.content.Context
 import android.content.Intent
 import android.graphics.BitmapFactory
+import android.os.Handler
+import android.os.Looper
 import android.util.Log
+import android.util.Size
+import androidx.camera.core.CameraSelector
+import androidx.camera.core.ImageCapture
+import androidx.camera.core.ImageCaptureException
+import androidx.camera.core.ImageProxy
+import androidx.camera.lifecycle.ProcessCameraProvider
+import androidx.lifecycle.LifecycleOwner
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import com.meta.wearable.dat.camera.Camera
@@ -37,7 +46,10 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 
+enum class CameraSource { GLASSES, PHONE }
+
 data class RelayUi(
+    val source: CameraSource = CameraSource.GLASSES,
     val sdkReady: Boolean = false,
     val registration: RegistrationState = RegistrationState.UNAVAILABLE,
     val glassesFound: Int = 0,
@@ -60,7 +72,8 @@ data class RelayUi(
         registration == RegistrationState.REGISTERED ||
             registration == RegistrationState.UNREGISTERING
   val isActive: Boolean
-    get() = sessionState != DeviceSessionState.IDLE && sessionState != DeviceSessionState.STOPPED
+    get() = (sessionState != DeviceSessionState.IDLE && sessionState != DeviceSessionState.STOPPED) ||
+        (source == CameraSource.PHONE && streamState == StreamState.STREAMING)
 }
 
 /**
@@ -91,6 +104,11 @@ class RelayEngine private constructor(private val app: Application) {
   private val jobs = mutableListOf<Job>()
   private var monitoring = false
   private var sdkInitialized = false
+  private var phoneProvider: ProcessCameraProvider? = null
+  private var phoneCapture: ImageCapture? = null
+  private val phoneHandler = Handler(Looper.getMainLooper())
+  private val phoneCaptureExecutor = Executors.newSingleThreadExecutor()
+  @Volatile private var phoneCaptureRunning = false
 
   init {
     try {
@@ -146,13 +164,17 @@ class RelayEngine private constructor(private val app: Application) {
 
   fun setJpegQuality(q: Int) = _ui.update { it.copy(jpegQuality = q) }
 
+  fun setSource(source: CameraSource) = _ui.update { it.copy(source = source) }
+
   fun clearError() = _ui.update { it.copy(error = null) }
+
+  fun showError(message: String) = _ui.update { it.copy(error = message) }
 
   /** Start the experimental on-glasses speech recognizer after an explicit user action. */
   fun startListening(requestPermission: suspend (Permission) -> PermissionStatus) {
     if (session == null || !_ui.value.isActive) return
     scope.launch {
-      var status: PermissionStatus = PermissionStatus.Denied
+      var status = PermissionStatus.Denied
       Wearables.checkPermissionStatus(Permission.MICROPHONE)
           .onSuccess { status = it }
           .onFailure { e, _ -> fail("Microphone permission check failed: ${e.description}") }
@@ -200,9 +222,11 @@ class RelayEngine private constructor(private val app: Application) {
   }
 
   // The service only exists to keep the process alive while streaming in the background.
-  private fun startService() {
+  private fun startService(phoneCamera: Boolean = false) {
     try {
-      app.startForegroundService(Intent(app, RelayService::class.java))
+      app.startForegroundService(
+          Intent(app, RelayService::class.java).putExtra(RelayService.EXTRA_PHONE_CAMERA, phoneCamera)
+      )
     } catch (e: Exception) {
       // Android refuses if the app is already in the background; streaming then only works
       // while the app is open.
@@ -233,6 +257,70 @@ class RelayEngine private constructor(private val app: Application) {
       }
       openSession()
     }
+  }
+
+  /** Start the phone's back camera and publish its still frames through the same MJPEG relay. */
+  fun startPhoneCamera(owner: LifecycleOwner) {
+    if (_ui.value.isActive || _ui.value.busy) return
+    _ui.update { it.copy(busy = true, error = null, source = CameraSource.PHONE) }
+    startService(phoneCamera = true)
+    val future = ProcessCameraProvider.getInstance(app)
+    future.addListener({
+      try {
+        val provider = future.get()
+        val capture = ImageCapture.Builder()
+            .setCaptureMode(ImageCapture.CAPTURE_MODE_MINIMIZE_LATENCY)
+            .setTargetResolution(Size(720, 1280))
+            .setJpegQuality(_ui.value.jpegQuality)
+            .build()
+        provider.unbindAll()
+        provider.bindToLifecycle(owner, CameraSelector.DEFAULT_BACK_CAMERA, capture)
+        phoneProvider = provider
+        phoneCapture = capture
+        phoneCaptureRunning = true
+        server.streaming = true
+        _ui.update { it.copy(busy = false, streamState = StreamState.STREAMING, sessionState = DeviceSessionState.IDLE) }
+        capturePhoneFrame()
+      } catch (e: Exception) {
+        fail("Could not start phone camera: ${e.message}")
+        teardownPhoneCamera()
+      }
+    }, app.mainExecutor)
+  }
+
+  private fun capturePhoneFrame() {
+    if (!phoneCaptureRunning) return
+    val capture = phoneCapture ?: return
+    capture.takePicture(phoneCaptureExecutor, object : ImageCapture.OnImageCapturedCallback() {
+      override fun onCaptureSuccess(image: ImageProxy) {
+        try {
+          val buffer = image.planes[0].buffer
+          val jpeg = ByteArray(buffer.remaining())
+          buffer.get(jpeg)
+          server.publish(jpeg, image.width, image.height, System.nanoTime() / 1_000)
+          updatePreview(jpeg, image.width, image.height)
+          if (_ui.value.resolution.isEmpty()) _ui.update { it.copy(resolution = "${image.width}×${image.height}") }
+        } catch (e: Exception) {
+          Log.w(TAG, "phone camera frame failed", e)
+        } finally {
+          image.close()
+          phoneHandler.postDelayed({ capturePhoneFrame() }, 150L)
+        }
+      }
+
+      override fun onError(exception: ImageCaptureException) {
+        Log.w(TAG, "phone camera capture failed", exception)
+        if (phoneCaptureRunning) phoneHandler.postDelayed({ capturePhoneFrame() }, 500L)
+      }
+    })
+  }
+
+  private fun teardownPhoneCamera() {
+    phoneCaptureRunning = false
+    phoneHandler.removeCallbacksAndMessages(null)
+    phoneProvider?.unbindAll()
+    phoneProvider = null
+    phoneCapture = null
   }
 
   private fun openSession() {
@@ -296,14 +384,8 @@ class RelayEngine private constructor(private val app: Application) {
       try {
         val jpeg = encoder.encode(raw, w, h, q)
         server.publish(jpeg, w, h, pts)
+        updatePreview(jpeg, w, h)
         if (_ui.value.resolution.isEmpty()) _ui.update { it.copy(resolution = "${w}×$h") }
-        // Only decode the on-screen preview when the screen is actually showing it.
-        if (_preview.subscriptionCount.value > 0 && previewCounter++ % 3 == 0) {
-          val opts = BitmapFactory.Options().apply { inSampleSize = 2 }
-          BitmapFactory.decodeByteArray(jpeg, 0, jpeg.size, opts)?.let {
-            _preview.value = it.asImageBitmap()
-          }
-        }
       } catch (e: Exception) {
         Log.w(TAG, "encode failed", e)
       } finally {
@@ -312,7 +394,23 @@ class RelayEngine private constructor(private val app: Application) {
     }
   }
 
+  private fun updatePreview(jpeg: ByteArray, width: Int, height: Int) {
+    // Only decode an on-screen preview when the screen is showing it.
+    if (_preview.subscriptionCount.value > 0 && previewCounter++ % 3 == 0) {
+      val opts = BitmapFactory.Options().apply { inSampleSize = 2 }
+      BitmapFactory.decodeByteArray(jpeg, 0, jpeg.size, opts)?.let { _preview.value = it.asImageBitmap() }
+    }
+  }
+
   fun stop() {
+    if (_ui.value.source == CameraSource.PHONE) {
+      teardownPhoneCamera()
+      server.streaming = false
+      _preview.value = null
+      stopService()
+      _ui.update { it.copy(streamState = StreamState.STOPPED, busy = false, resolution = "", listening = false) }
+      return
+    }
     val s = session ?: return teardown()
     _ui.update { it.copy(busy = true) }
     camera?.stop()
@@ -320,6 +418,7 @@ class RelayEngine private constructor(private val app: Application) {
   }
 
   private fun teardown() {
+    teardownPhoneCamera()
     speech?.stop()
     speech = null
     jobs.forEach { it.cancel() }

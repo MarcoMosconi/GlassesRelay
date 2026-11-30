@@ -10,13 +10,14 @@ You don't install anything on the laptop to watch: just open the address in any 
 
 ## What you need
 
-- Android phone running Android 12 or newer, with the **Meta AI** app installed and your glasses paired
+- Android phone running Android 12 or newer. Glasses mode also needs the **Meta AI** app and paired
+  Ray-Ban Meta glasses; phone camera mode works without them.
 - **Android Studio** (2025.1 or newer) on your laptop, plus a USB cable for the phone
 - The phone and the laptop on the **same Wi-Fi network** (or the laptop joined to the phone's hotspot)
 
 ## One-time setup
 
-1. **Turn on Developer Mode in the Meta AI app.** This lets an unpublished app like this one use
+1. For glasses mode, **turn on Developer Mode in the Meta AI app.** This lets an unpublished app like this one use
    the glasses without registering it with Meta. If you can't find the setting, Meta's guide is at
    https://wearables.developer.meta.com/docs/develop/. Developer Mode can switch itself off after
    Meta AI or firmware updates, so check it again if things stop working.
@@ -28,8 +29,11 @@ You don't install anything on the laptop to watch: just open the address in any 
 ## Every time
 
 1. Put the glasses on (hinges open) and open **Glasses Relay** on the phone.
-2. First run only: tap **Connect to Meta AI**, approve in the Meta AI app, and you're sent back.
-3. Tap **Start streaming**. The first time, Meta AI asks you to allow camera access; allow it.
+2. Choose **Glasses** or **Phone camera**. For glasses mode, first run only: tap **Connect to Meta AI**,
+   approve in the Meta AI app, and you're sent back.
+3. Tap the matching start button. The first time,
+   glasses mode asks Meta AI for camera access; phone mode asks Android for camera access.
+   Both sources use the same laptop stream URL and `/stream` endpoint.
 4. On the laptop, open the address shown at the top of the app, e.g. `http://192.168.1.42:8080`.
 
 The viewer page has **Rotate**, **Snapshot** (saves a JPEG) and **Fullscreen** buttons, plus live
@@ -56,13 +60,17 @@ ffmpeg: `ffmpeg -i http://192.168.1.42:8080/stream -c:v libx264 out.mp4`
 
 ## Voice guidance prototype
 
-The laptop guide keeps a short rolling buffer from `/stream`, uses laptop push-to-talk with local
-Whisper transcription, asks a local Qwen2.5-VL model for one brief grounded reply, and speaks it
-through the laptop's selected audio output. If the glasses are paired to the laptop as an audio
-output, select them in the laptop sound settings. Audio capture stops before speech playback so the
-assistant does not transcribe itself. The first version has a fixed checklist for verifying this
-glasses stream setup; the model cannot mark the checklist complete. It only reports success after
-the laptop has received an MJPEG frame and the relay `/status` says streaming.
+The single `guide.py` script keeps a short rolling video buffer and polls the phone for final glasses
+transcripts. After you tap **Stop talking** in the phone app, its saved transcript automatically
+triggers a Qwen2.5-VL reply using the current frames and live JEPA predictions. Replies are spoken
+through the laptop's selected audio output. The first transcript sets the task goal; later transcripts
+continue the conversation until you say you found the item or are done.
+
+By default, a background V-JEPA 2 model continuously analyzes sampled video and predicts current and
+near-future action categories. The latest `NOW`/`NEXT` predictions are included in Qwen's prompt on
+each spoken turn, alongside the actual frames. JEPA's checkpoint predicts action labels rather than
+object locations, so Qwen uses the images to ground answers such as where a mouse is. Disable JEPA
+with `--no-jepa` if the laptop cannot keep both local models in memory.
 
 ```bash
 cd laptop
@@ -70,20 +78,15 @@ python3 -m pip install -r ../requirements.txt
 python3 guide.py http://192.168.1.42:8080
 ```
 
-For glasses-microphone input, first tap **Listen on glasses** in the Android app, then run
-`python3 guide.py http://192.168.1.42:8080 --glasses-mic`. Speak, then press Enter on the laptop to
-submit the latest glasses transcription. The phone exposes it through the local `/transcript`
-endpoint, which the laptop consumes once.
-
-First run downloads Whisper and Qwen model weights from Hugging Face. `QWEN_MODEL` and
-`WHISPER_MODEL` can select different local model names. `--no-tts` prints replies without speaking.
+First run downloads JEPA and Qwen model weights from Hugging Face. `QWEN_MODEL` can select a
+different local vision model. `--no-tts` prints replies without speaking.
 The Qwen2.5-VL 3B default is intended as a local starter model; performance depends on laptop memory
 and hardware. Linux audio playback may need a system TTS engine such as eSpeak for `pyttsx3`.
 
 While video is live, tap **Tap to talk on glasses** in the Android app to start Meta's experimental
-on-glasses speech recognition. Tap **Stop talking** when you finish. The app displays the final
-transcription and shares it with the laptop guide. The first use requires microphone permission
-through Meta AI. Laptop push-to-talk with local Whisper remains available as a fallback.
+on-glasses speech recognition. Tap **Stop talking** when you finish. The app displays and saves its
+final transcript; the laptop guide detects it automatically. The first use requires microphone
+permission through Meta AI.
 
 ## Other endpoints
 

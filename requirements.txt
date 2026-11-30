@@ -9,6 +9,4 @@ numpy
 pyyaml
 requests
 Pillow
-sounddevice
-faster-whisper
 pyttsx3

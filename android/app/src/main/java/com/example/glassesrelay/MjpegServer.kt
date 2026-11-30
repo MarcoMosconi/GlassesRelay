@@ -236,7 +236,7 @@ class MjpegServer(val port: Int = 8080) {
           function applyRot(){v.style.transform='rotate('+r+'deg)';v.className='r'+r}
           function rot(){r=(r+90)%360;try{localStorage.setItem('rot',r)}catch(e){}applyRot()}
           function snap(){const a=document.createElement('a');a.href='/snapshot.jpg?'+Date.now();
-            a.download='glasses-'+new Date().toISOString().replace(/[:.]/g,'-')+'.jpg';a.click()}
+            a.download='camera-'+new Date().toISOString().replace(/[:.]/g,'-')+'.jpg';a.click()}
           function connect(){v.src='/stream?'+Date.now()}
           v.onload=()=>{msg.style.display='none'};
           v.onerror=()=>{msg.style.display='';msg.textContent='Connection lost – retrying…';setTimeout(connect,1500)};
@@ -245,7 +245,7 @@ class MjpegServer(val port: Int = 8080) {
             document.getElementById('dot').className=s.streaming?'on':'';
             document.getElementById('stat').textContent=s.streaming
               ?(s.width+'×'+s.height+' · '+s.fps+' fps · frame '+s.frames+' · '+s.viewers+' viewer(s)')
-              :'glasses not streaming – press Start on the phone';
+              :'camera not streaming – press Start on the phone';
           }catch(e){document.getElementById('stat').textContent='phone unreachable'}},1000);
         </script></body></html>
         """.trimIndent()
