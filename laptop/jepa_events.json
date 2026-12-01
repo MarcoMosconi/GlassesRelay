@@ -1,0 +1,790 @@
+[
+ {
+  "time_s": 39.96,
+  "window_s": 3.36,
+  "actions": [
+   {
+    "action": "Showing [something] behind [something]",
+    "prob": 0.497
+   },
+   {
+    "action": "Showing [something] next to [something]",
+    "prob": 0.114
+   }
+  ],
+  "position_m": [
+   -0.005,
+   -0.008,
+   -0.005
+  ],
+  "camera_motion": null,
+  "vo_motion": "steady"
+ },
+ {
+  "time_s": 42.32,
+  "window_s": 3.47,
+  "actions": [
+   {
+    "action": "Turning the camera left while filming [something]",
+    "prob": 0.999
+   }
+  ],
+  "position_m": [
+   -0.303,
+   0.003,
+   -0.078
+  ],
+  "camera_motion": "turn left",
+  "vo_motion": "turn left"
+ },
+ {
+  "time_s": 44.52,
+  "window_s": 3.56,
+  "actions": [
+   {
+    "action": "Turning the camera left while filming [something]",
+    "prob": 0.998
+   }
+  ],
+  "position_m": [
+   -0.537,
+   0.005,
+   -0.269
+  ],
+  "camera_motion": "turn left",
+  "vo_motion": "turn left"
+ },
+ {
+  "time_s": 46.62,
+  "window_s": 3.56,
+  "actions": [
+   {
+    "action": "Turning the camera left while filming [something]",
+    "prob": 0.999
+   }
+  ],
+  "position_m": [
+   -0.63,
+   0.031,
+   -0.441
+  ],
+  "camera_motion": "turn left",
+  "vo_motion": "turn left"
+ },
+ {
+  "time_s": 49.03,
+  "window_s": 3.51,
+  "actions": [
+   {
+    "action": "Turning the camera left while filming [something]",
+    "prob": 0.999
+   }
+  ],
+  "position_m": [
+   -0.673,
+   0.052,
+   -0.528
+  ],
+  "camera_motion": "turn left",
+  "vo_motion": "turn left"
+ },
+ {
+  "time_s": 51.2,
+  "window_s": 3.45,
+  "actions": [
+   {
+    "action": "Turning the camera left while filming [something]",
+    "prob": 1.0
+   }
+  ],
+  "position_m": [
+   -0.745,
+   0.043,
+   -0.624
+  ],
+  "camera_motion": "turn left",
+  "vo_motion": "turn left"
+ },
+ {
+  "time_s": 53.55,
+  "window_s": 3.48,
+  "actions": [
+   {
+    "action": "Turning the camera left while filming [something]",
+    "prob": 0.997
+   }
+  ],
+  "position_m": [
+   -0.82,
+   0.044,
+   -0.699
+  ],
+  "camera_motion": "turn left",
+  "vo_motion": "turn left"
+ },
+ {
+  "time_s": 56.02,
+  "window_s": 3.71,
+  "actions": [
+   {
+    "action": "Turning the camera right while filming [something]",
+    "prob": 0.982
+   }
+  ],
+  "position_m": [
+   -0.829,
+   0.052,
+   -0.475
+  ],
+  "camera_motion": "turn right",
+  "vo_motion": "steady"
+ },
+ {
+  "time_s": 58.15,
+  "window_s": 3.6,
+  "actions": [
+   {
+    "action": "Turning the camera left while filming [something]",
+    "prob": 0.844
+   },
+   {
+    "action": "Turning the camera right while filming [something]",
+    "prob": 0.114
+   }
+  ],
+  "position_m": [
+   -0.793,
+   0.015,
+   -0.341
+  ],
+  "camera_motion": "turn left",
+  "vo_motion": "turn right"
+ },
+ {
+  "time_s": 59.88,
+  "window_s": 3.59,
+  "actions": [
+   {
+    "action": "Showing [something] behind [something]",
+    "prob": 0.304
+   },
+   {
+    "action": "Turning the camera left while filming [something]",
+    "prob": 0.286
+   },
+   {
+    "action": "Throwing [something]",
+    "prob": 0.105
+   }
+  ],
+  "position_m": [
+   -0.805,
+   0.006,
+   -0.409
+  ],
+  "camera_motion": "turn left",
+  "vo_motion": "steady"
+ },
+ {
+  "time_s": 71.58,
+  "window_s": 15.03,
+  "actions": [
+   {
+    "action": "Showing [something] behind [something]",
+    "prob": 0.662
+   }
+  ],
+  "position_m": [
+   -0.802,
+   0.003,
+   -0.407
+  ],
+  "camera_motion": null,
+  "vo_motion": "steady"
+ },
+ {
+  "time_s": 83.25,
+  "window_s": 26.5,
+  "actions": [
+   {
+    "action": "Showing [something] behind [something]",
+    "prob": 0.784
+   }
+  ],
+  "position_m": [
+   -0.802,
+   0.003,
+   -0.407
+  ],
+  "camera_motion": null,
+  "vo_motion": "steady"
+ },
+ {
+  "time_s": 94.92,
+  "window_s": 37.94,
+  "actions": [
+   {
+    "action": "Showing [something] behind [something]",
+    "prob": 0.756
+   }
+  ],
+  "position_m": [
+   -0.802,
+   0.003,
+   -0.407
+  ],
+  "camera_motion": null,
+  "vo_motion": "steady"
+ },
+ {
+  "time_s": 106.59,
+  "window_s": 49.38,
+  "actions": [
+   {
+    "action": "Showing [something] behind [something]",
+    "prob": 0.794
+   }
+  ],
+  "position_m": [
+   -0.802,
+   0.003,
+   -0.407
+  ],
+  "camera_motion": null,
+  "vo_motion": "steady"
+ },
+ {
+  "time_s": 118.27,
+  "window_s": 60.82,
+  "actions": [
+   {
+    "action": "Showing [something] behind [something]",
+    "prob": 0.808
+   }
+  ],
+  "position_m": [
+   -0.802,
+   0.003,
+   -0.407
+  ],
+  "camera_motion": null,
+  "vo_motion": "steady"
+ },
+ {
+  "time_s": 129.95,
+  "window_s": 72.27,
+  "actions": [
+   {
+    "action": "Showing [something] behind [something]",
+    "prob": 0.772
+   }
+  ],
+  "position_m": [
+   -0.802,
+   0.003,
+   -0.407
+  ],
+  "camera_motion": null,
+  "vo_motion": "steady"
+ },
+ {
+  "time_s": 141.88,
+  "window_s": 83.99,
+  "actions": [
+   {
+    "action": "Showing [something] behind [something]",
+    "prob": 0.842
+   }
+  ],
+  "position_m": [
+   -0.802,
+   0.003,
+   -0.407
+  ],
+  "camera_motion": null,
+  "vo_motion": "steady"
+ },
+ {
+  "time_s": 153.52,
+  "window_s": 95.37,
+  "actions": [
+   {
+    "action": "Showing [something] behind [something]",
+    "prob": 0.777
+   },
+   {
+    "action": "Showing [something] next to [something]",
+    "prob": 0.105
+   }
+  ],
+  "position_m": [
+   -0.802,
+   0.003,
+   -0.407
+  ],
+  "camera_motion": null,
+  "vo_motion": "steady"
+ },
+ {
+  "time_s": 165.4,
+  "window_s": 107.04,
+  "actions": [
+   {
+    "action": "Showing [something] behind [something]",
+    "prob": 0.766
+   },
+   {
+    "action": "Showing [something] next to [something]",
+    "prob": 0.11
+   }
+  ],
+  "position_m": [
+   -0.802,
+   0.003,
+   -0.407
+  ],
+  "camera_motion": null,
+  "vo_motion": "steady"
+ },
+ {
+  "time_s": 177.04,
+  "window_s": 118.42,
+  "actions": [
+   {
+    "action": "Showing [something] behind [something]",
+    "prob": 0.799
+   },
+   {
+    "action": "Showing [something] next to [something]",
+    "prob": 0.102
+   }
+  ],
+  "position_m": [
+   -0.802,
+   0.003,
+   -0.407
+  ],
+  "camera_motion": null,
+  "vo_motion": "steady"
+ },
+ {
+  "time_s": 188.71,
+  "window_s": 129.83,
+  "actions": [
+   {
+    "action": "Showing [something] behind [something]",
+    "prob": 0.728
+   },
+   {
+    "action": "Showing [something] next to [something]",
+    "prob": 0.112
+   }
+  ],
+  "position_m": [
+   -0.802,
+   0.003,
+   -0.407
+  ],
+  "camera_motion": null,
+  "vo_motion": "steady"
+ },
+ {
+  "time_s": 200.42,
+  "window_s": 141.28,
+  "actions": [
+   {
+    "action": "Showing [something] behind [something]",
+    "prob": 0.798
+   },
+   {
+    "action": "Showing [something] next to [something]",
+    "prob": 0.108
+   }
+  ],
+  "position_m": [
+   -0.802,
+   0.003,
+   -0.407
+  ],
+  "camera_motion": null,
+  "vo_motion": "steady"
+ },
+ {
+  "time_s": 212.3,
+  "window_s": 152.95,
+  "actions": [
+   {
+    "action": "Showing [something] behind [something]",
+    "prob": 0.6
+   },
+   {
+    "action": "Showing [something] next to [something]",
+    "prob": 0.283
+   }
+  ],
+  "position_m": [
+   -0.802,
+   0.003,
+   -0.407
+  ],
+  "camera_motion": null,
+  "vo_motion": "steady"
+ },
+ {
+  "time_s": 224.02,
+  "window_s": 164.41,
+  "actions": [
+   {
+    "action": "Showing [something] behind [something]",
+    "prob": 0.589
+   },
+   {
+    "action": "Showing [something] next to [something]",
+    "prob": 0.278
+   }
+  ],
+  "position_m": [
+   -0.802,
+   0.003,
+   -0.407
+  ],
+  "camera_motion": null,
+  "vo_motion": "steady"
+ },
+ {
+  "time_s": 235.64,
+  "window_s": 175.76,
+  "actions": [
+   {
+    "action": "Showing [something] behind [something]",
+    "prob": 0.534
+   },
+   {
+    "action": "Showing [something] next to [something]",
+    "prob": 0.345
+   }
+  ],
+  "position_m": [
+   -0.802,
+   0.003,
+   -0.407
+  ],
+  "camera_motion": null,
+  "vo_motion": "steady"
+ },
+ {
+  "time_s": 247.31,
+  "window_s": 175.74,
+  "actions": [
+   {
+    "action": "Showing [something] next to [something]",
+    "prob": 0.439
+   },
+   {
+    "action": "Showing [something] behind [something]",
+    "prob": 0.301
+   }
+  ],
+  "position_m": [
+   -0.802,
+   0.003,
+   -0.407
+  ],
+  "camera_motion": null,
+  "vo_motion": "steady"
+ },
+ {
+  "time_s": 258.98,
+  "window_s": 175.73,
+  "actions": [
+   {
+    "action": "Showing [something] next to [something]",
+    "prob": 0.439
+   },
+   {
+    "action": "Showing [something] behind [something]",
+    "prob": 0.301
+   }
+  ],
+  "position_m": [
+   -0.802,
+   0.003,
+   -0.407
+  ],
+  "camera_motion": null,
+  "vo_motion": "steady"
+ },
+ {
+  "time_s": 270.76,
+  "window_s": 175.83,
+  "actions": [
+   {
+    "action": "Showing [something] next to [something]",
+    "prob": 0.439
+   },
+   {
+    "action": "Showing [something] behind [something]",
+    "prob": 0.301
+   }
+  ],
+  "position_m": [
+   -0.802,
+   0.003,
+   -0.407
+  ],
+  "camera_motion": null,
+  "vo_motion": "steady"
+ },
+ {
+  "time_s": 282.64,
+  "window_s": 176.05,
+  "actions": [
+   {
+    "action": "Showing [something] next to [something]",
+    "prob": 0.439
+   },
+   {
+    "action": "Showing [something] behind [something]",
+    "prob": 0.301
+   }
+  ],
+  "position_m": [
+   -0.802,
+   0.003,
+   -0.407
+  ],
+  "camera_motion": null,
+  "vo_motion": "steady"
+ },
+ {
+  "time_s": 294.52,
+  "window_s": 176.25,
+  "actions": [
+   {
+    "action": "Showing [something] next to [something]",
+    "prob": 0.439
+   },
+   {
+    "action": "Showing [something] behind [something]",
+    "prob": 0.301
+   }
+  ],
+  "position_m": [
+   -0.802,
+   0.003,
+   -0.407
+  ],
+  "camera_motion": null,
+  "vo_motion": "steady"
+ },
+ {
+  "time_s": 306.3,
+  "window_s": 176.35,
+  "actions": [
+   {
+    "action": "Showing [something] next to [something]",
+    "prob": 0.439
+   },
+   {
+    "action": "Showing [something] behind [something]",
+    "prob": 0.301
+   }
+  ],
+  "position_m": [
+   -0.802,
+   0.003,
+   -0.407
+  ],
+  "camera_motion": null,
+  "vo_motion": "steady"
+ },
+ {
+  "time_s": 318.22,
+  "window_s": 176.34,
+  "actions": [
+   {
+    "action": "Showing [something] next to [something]",
+    "prob": 0.439
+   },
+   {
+    "action": "Showing [something] behind [something]",
+    "prob": 0.301
+   }
+  ],
+  "position_m": [
+   -0.802,
+   0.003,
+   -0.407
+  ],
+  "camera_motion": null,
+  "vo_motion": "steady"
+ },
+ {
+  "time_s": 330.07,
+  "window_s": 176.55,
+  "actions": [
+   {
+    "action": "Showing [something] next to [something]",
+    "prob": 0.439
+   },
+   {
+    "action": "Showing [something] behind [something]",
+    "prob": 0.301
+   }
+  ],
+  "position_m": [
+   -0.802,
+   0.003,
+   -0.407
+  ],
+  "camera_motion": null,
+  "vo_motion": "steady"
+ },
+ {
+  "time_s": 341.74,
+  "window_s": 176.34,
+  "actions": [
+   {
+    "action": "Showing [something] next to [something]",
+    "prob": 0.439
+   },
+   {
+    "action": "Showing [something] behind [something]",
+    "prob": 0.301
+   }
+  ],
+  "position_m": [
+   -0.802,
+   0.003,
+   -0.407
+  ],
+  "camera_motion": null,
+  "vo_motion": "steady"
+ },
+ {
+  "time_s": 354.01,
+  "window_s": 176.97,
+  "actions": [
+   {
+    "action": "Showing [something] next to [something]",
+    "prob": 0.439
+   },
+   {
+    "action": "Showing [something] behind [something]",
+    "prob": 0.301
+   }
+  ],
+  "position_m": [
+   -0.802,
+   0.003,
+   -0.407
+  ],
+  "camera_motion": null,
+  "vo_motion": "steady"
+ },
+ {
+  "time_s": 365.69,
+  "window_s": 176.98,
+  "actions": [
+   {
+    "action": "Showing [something] next to [something]",
+    "prob": 0.439
+   },
+   {
+    "action": "Showing [something] behind [something]",
+    "prob": 0.301
+   }
+  ],
+  "position_m": [
+   -0.802,
+   0.003,
+   -0.407
+  ],
+  "camera_motion": null,
+  "vo_motion": "steady"
+ },
+ {
+  "time_s": 377.26,
+  "window_s": 176.84,
+  "actions": [
+   {
+    "action": "Showing [something] next to [something]",
+    "prob": 0.439
+   },
+   {
+    "action": "Showing [something] behind [something]",
+    "prob": 0.301
+   }
+  ],
+  "position_m": [
+   -0.802,
+   0.003,
+   -0.407
+  ],
+  "camera_motion": null,
+  "vo_motion": "steady"
+ },
+ {
+  "time_s": 389.14,
+  "window_s": 176.84,
+  "actions": [
+   {
+    "action": "Showing [something] next to [something]",
+    "prob": 0.439
+   },
+   {
+    "action": "Showing [something] behind [something]",
+    "prob": 0.301
+   }
+  ],
+  "position_m": [
+   -0.802,
+   0.003,
+   -0.407
+  ],
+  "camera_motion": null,
+  "vo_motion": "steady"
+ },
+ {
+  "time_s": 511.5,
+  "window_s": 287.48,
+  "actions": [
+   {
+    "action": "Showing [something] next to [something]",
+    "prob": 0.439
+   },
+   {
+    "action": "Showing [something] behind [something]",
+    "prob": 0.301
+   }
+  ],
+  "position_m": [
+   -0.802,
+   0.003,
+   -0.407
+  ],
+  "camera_motion": null,
+  "vo_motion": "steady"
+ },
+ {
+  "time_s": 523.17,
+  "window_s": 287.52,
+  "actions": [
+   {
+    "action": "Showing [something] next to [something]",
+    "prob": 0.439
+   },
+   {
+    "action": "Showing [something] behind [something]",
+    "prob": 0.301
+   }
+  ],
+  "position_m": [
+   -0.802,
+   0.003,
+   -0.407
+  ],
+  "camera_motion": null,
+  "vo_motion": "steady"
+ }
+]

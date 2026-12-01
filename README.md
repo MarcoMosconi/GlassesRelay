@@ -60,17 +60,19 @@ ffmpeg: `ffmpeg -i http://192.168.1.42:8080/stream -c:v libx264 out.mp4`
 
 ## Voice guidance prototype
 
-The single `guide.py` script keeps a short rolling video buffer and polls the phone for final glasses
-transcripts. After you tap **Stop talking** in the phone app, its saved transcript automatically
-triggers a Qwen2.5-VL reply using the current frames and live JEPA predictions. Replies are spoken
-through the laptop's selected audio output. The first transcript sets the task goal; later transcripts
-continue the conversation until you say you found the item or are done.
+The single `guide.py` script keeps a rolling video buffer and polls the phone for final glasses
+transcripts. After you tap **Stop talking** in the phone app, it prints the question and a short Qwen2.5-VL
+location answer in the laptop terminal. The answer uses up to 30 seconds of time-spaced camera frames
+as visual memory, along with recent V-JEPA action predictions. The live overlay and NOW/NEXT summaries
+continue running. Adjust the visual lookback with `--memory-seconds` and `--memory-frames`.
+The question and answer also appear over the video window for 12 seconds by default; change that
+duration with `--answer-display-seconds`.
 
 By default, a background V-JEPA 2 model continuously analyzes sampled video and predicts current and
 near-future action categories. The latest `NOW`/`NEXT` predictions are included in Qwen's prompt on
-each spoken turn, alongside the actual frames. JEPA's checkpoint predicts action labels rather than
-object locations, so Qwen uses the images to ground answers such as where a mouse is. Disable JEPA
-with `--no-jepa` if the laptop cannot keep both local models in memory.
+each spoken question, alongside the actual frames. JEPA's checkpoint predicts action labels rather than
+object locations, so Qwen uses the images to ground answers such as where a mouse is. If the object
+does not appear in the retained frames, the answer should say it cannot be located from that view.
 
 ```bash
 cd laptop
